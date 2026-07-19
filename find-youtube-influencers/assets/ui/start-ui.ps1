@@ -58,5 +58,6 @@ if (-not $NoBrowser) {
 }
 
 Write-Host "유튜브 인플루언서 파인더를 시작합니다: $uiUrl"
+Write-Host '조사는 포커스를 가져가지 않는 전용 백그라운드 Chrome에서 실행됩니다.'
 Write-Host '이 창을 닫으면 로컬 실행 서버가 종료됩니다.'
 node (Join-Path $uiRoot 'server.js')

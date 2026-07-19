@@ -6,7 +6,7 @@
 
 - `find-youtube-influencers`: 구독자, 최근 일반 영상 또는 Shorts, 댓글, 조회수, 활동성, 상품 적합성, 광고 경험을 검증하고 `PASS`, `NEAR`, `FAIL`, `UNVERIFIED`로 분류합니다.
 - 번들 로컬 UI: 조건 확인, 실시간 Codex JSONL 진행 상태, 최대 5명 단위 조사와 추가 탐색, 후보 상세 보기, HTML 보고서 생성을 지원합니다.
-- 최초 실행 준비: 공식 `uv`, 최신 `browser-harness` CLI와 Codex 스킬을 사용자 계정에 준비하고 Chrome 연결 및 데몬 엔드포인트를 검사합니다.
+- 최초 실행 준비: 공식 `uv`, 최신 `browser-harness` CLI와 Codex 스킬을 사용자 계정에 준비합니다. 조사는 별도의 로컬 headless Chrome에서 실행되어 사용 중인 Chrome이나 다른 앱의 포커스를 가져가지 않습니다.
 
 ## 사전 요구사항
 
@@ -41,7 +41,7 @@ cp -R "$checkout/find-youtube-influencers/." "$skills_root/find-youtube-influenc
 /bin/bash "$skills_root/find-youtube-influencers/scripts/start_ui.sh"
 ```
 
-첫 실행에서 Browser Harness가 없으면 공식 설치 흐름으로 자동 준비합니다. Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용한 뒤 UI를 다시 실행합니다.
+첫 실행에서 Browser Harness가 없으면 공식 설치 흐름으로 자동 준비합니다. 조사마다 전용 로컬 headless Chrome과 격리된 Browser Harness 데몬을 자동으로 시작하고, 완료·취소 시 함께 종료합니다. 사용자의 일반 Chrome에 연결하지 않으므로 `chrome://inspect/#remote-debugging` 권한 설정은 필요하지 않습니다.
 
 Codex에서는 다음처럼 실행할 수 있습니다.
 

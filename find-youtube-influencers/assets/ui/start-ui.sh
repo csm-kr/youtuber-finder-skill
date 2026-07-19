@@ -97,5 +97,6 @@ if ((!no_browser)); then
 fi
 
 printf '유튜브 인플루언서 파인더를 시작합니다: %s\n' "$ui_url"
+printf '%s\n' '조사는 포커스를 가져가지 않는 전용 백그라운드 Chrome에서 실행됩니다.'
 printf '%s\n' '이 터미널을 닫으면 로컬 실행 서버가 종료됩니다.'
 exec node "${ui_root}/server.js"

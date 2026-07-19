@@ -15,7 +15,7 @@ description: 공개 웹 검색과 공식 Browser 또는 로컬 Browser Harness�
 - 계산된 JSON에서 최종 HTML 보고서를 만들 때는 `scripts/render_report.py`를 실행한다. HTML을 손으로 복제하지 않는다.
 - 유튜브 페이지를 열기 전에 설치된 `control-in-app-browser` 스킬의 `SKILL.md`를 끝까지 읽고 그 지침을 따른다. 공식 인앱 Browser를 시작했다는 사실을 사용자에게 알린다.
 - Browser를 시작하기 직전에 선택한 브라우저의 `documentation()`에 정의된 탭 목록 API로 기존 탭 식별자를 기록한다. 조사와 보고서 검수가 끝나면 이번 작업에서 새로 연 탭만 닫고 같은 API로 닫힘을 확인한다. 기존 사용자 탭이나 로컬 브라우저 전체를 닫지 않는다. 전용 브라우저를 시작했다면 Browser 스킬 지침에 따라 종료 여부를 확인하고 정리한다.
-- 번들 로컬 UI가 사전 구성한 Browser Harness 실행에서는 인앱 Browser 대신 설치된 `browser-harness` 스킬을 끝까지 읽고 `browser-harness` 명령과 로컬 데몬을 사용한다. 구형 `browser-use` 명령을 호출하지 않고, 프롬프트가 지정한 Browser Harness 환경 변수도 변경하지 않는다.
+- 번들 로컬 UI가 사전 구성한 Browser Harness 실행에서는 인앱 Browser 대신 설치된 `browser-harness` 스킬을 끝까지 읽고 `browser-harness` 명령과 전용 로컬 headless Chrome 데몬을 사용한다. 사용자의 일반 Chrome에 연결하거나 구형 `browser-use` 명령을 호출하지 않고, 프롬프트가 지정한 Browser Harness 환경 변수도 변경하지 않는다.
 
 ## UI 진행 상태 연동
 
@@ -40,8 +40,8 @@ macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 - 실행 환경을 확인해 Windows에서는 `scripts/start_ui.ps1`, macOS에서는 `scripts/start_ui.sh`를 사용한다. macOS에서 PowerShell 런처를 실행하거나 Windows에서 Bash 런처를 실행하지 않는다.
 - 런처는 이 스킬 루트를 `CODEX_UI_WORKSPACE`로 전달하고 `http://127.0.0.1:43119/`만 연다. 조사 프로젝트는 그 루트의 `projects/`에 저장한다.
 - Node.js와 로그인된 Codex CLI가 없으면 임의 설치하지 말고 필요한 항목을 사용자에게 알린다.
-- 첫 실행 전에 Browser Harness 사용자 계정 설치와 Chrome 연결 검사가 진행된다고 사용자에게 알린다. Windows 런처는 공식 uv PowerShell 설치 스크립트, macOS 런처는 공식 `curl -LsSf https://astral.sh/uv/install.sh | sh` 흐름을 사용한다. 두 환경 모두 최신 `browser-harness` CLI와 Codex 스킬을 등록한 뒤 데몬 엔드포인트까지 확인한다.
-- Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용하도록 안내한 뒤 UI를 다시 실행한다. CAPTCHA·로그인과 마찬가지로 이 사용자 권한 단계를 우회하지 않는다.
+- 첫 실행 전에 Browser Harness 사용자 계정 설치가 진행된다고 사용자에게 알린다. Windows 런처는 공식 uv PowerShell 설치 스크립트, macOS 런처는 공식 `curl -LsSf https://astral.sh/uv/install.sh | sh` 흐름을 사용한다. 두 환경 모두 최신 `browser-harness` CLI와 Codex 스킬을 등록한다.
+- 확정 조사를 시작할 때 UI 서버가 실행별 전용 로컬 headless Chrome과 격리된 Browser Harness 데몬을 시작하고 연결을 검사한다. 이 브라우저는 창을 표시하지 않아 사용 중인 앱의 포커스를 가져가지 않으며, 완료·취소·서버 종료 시 함께 정리한다. 사용자의 일반 Chrome이나 기본 프로필에는 연결하지 않는다.
 - UI의 조건 확인과 예시 생성은 별도 `read-only` Codex 실행이다. 조사 확정 후에만 네트워크가 허용된 조사 실행을 시작한다.
 - 조사 단계는 실제 JSONL 실행 이벤트와 산출물로 판정한다. 검색·검증·계산·보고서 검수 명령은 실행 중과 완료를 구분하고, `candidates.json → scored-candidates.json → influencer-report.html`이 유효하게 생성된 뒤에만 해당 단계를 완료 처리한다.
 - 확정 조사를 시작할 때 스킬 실행 루트의 `projects/<프로젝트 ID>/` 폴더 하나를 만든다. `project.json`, `candidates.json`, `scored-candidates.json`, `influencer-report.html`, `final-result.json`을 하위 배치 폴더 없이 이 폴더에 누적하고 UI 상단에 실제 경로를 표시한다.

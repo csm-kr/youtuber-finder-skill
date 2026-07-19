@@ -134,43 +134,9 @@ if (-not (Test-Path -LiteralPath $browserSkillPath -PathType Leaf)) {
   [IO.File]::WriteAllText($browserSkillPath, $skillText, [Text.UTF8Encoding]::new($false))
 }
 
-if (-not $SkipConnectionCheck) {
-  Write-Host 'Chrome 연결과 Browser Harness 데몬을 확인하는 중입니다...'
-  $probeOutput = @('print(page_info())' | & $browserHarness 2>&1)
-  if ($LASTEXITCODE -ne 0) {
-    $doctorOutput = @(& $browserHarness --doctor 2>&1)
-    $details = (($probeOutput + $doctorOutput) -join "`n").Trim()
-    if ($details.Length -gt 3000) { $details = $details.Substring(0, 3000) }
-    throw @"
-Browser Harness가 Chrome에 연결되지 않았습니다.
-Chrome에서 chrome://inspect/#remote-debugging 을 열어
-'Allow remote debugging for this browser instance'를 켜고 허용한 뒤 다시 실행해 주세요.
-
-$details
-"@
-  }
-}
-
-$harnessHome = if ($env:BH_HOME) {
-  [IO.Path]::GetFullPath($env:BH_HOME)
-} elseif ($env:BROWSER_HARNESS_HOME) {
-  [IO.Path]::GetFullPath($env:BROWSER_HARNESS_HOME)
-} elseif ($env:XDG_CONFIG_HOME) {
-  Join-Path ([IO.Path]::GetFullPath($env:XDG_CONFIG_HOME)) 'browser-harness'
-} else {
-  Join-Path $userProfile '.config\browser-harness'
-}
-$runtimeDir = if ($env:BH_RUNTIME_DIR) {
-  [IO.Path]::GetFullPath($env:BH_RUNTIME_DIR)
-} else {
-  Join-Path $harnessHome 'runtime'
-}
-$endpointPath = Join-Path $runtimeDir 'bu-default.port'
-
-if (-not $SkipConnectionCheck -and -not (Test-Path -LiteralPath $endpointPath -PathType Leaf)) {
-  throw "Browser Harness 데몬 엔드포인트가 생성되지 않았습니다: $endpointPath"
-}
-
 $version = @(& $browserHarness --version 2>&1) -join ' '
 Write-Host "Browser Harness 준비 완료: $version" -ForegroundColor Green
+if (-not $SkipConnectionCheck) {
+  Write-Host '조사를 시작할 때 전용 백그라운드 Chrome 연결을 자동으로 확인합니다.'
+}
 Write-Output $browserHarness

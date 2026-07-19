@@ -6,6 +6,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { resolveChromeBin, startBackgroundBrowser, stopBackgroundBrowser } = require('./background-browser');
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.CODEX_UI_PORT || 43119);
@@ -45,9 +46,6 @@ const CODEX_NEEDS_SHELL = process.platform === 'win32' && /\.cmd$/i.test(CODEX_B
 const BROWSER_HARNESS_BIN = resolveBrowserHarnessBin();
 const BROWSER_HARNESS_NEEDS_SHELL = process.platform === 'win32' && /\.cmd$/i.test(BROWSER_HARNESS_BIN);
 const CODEX_SANDBOX = process.env.CODEX_UI_SANDBOX || 'workspace-write';
-const DEFAULT_BROWSER_HARNESS_HOME = process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, 'browser-harness') : path.join(os.homedir(), '.config', 'browser-harness');
-const BROWSER_HARNESS_HOME = process.env.BH_HOME || process.env.BROWSER_HARNESS_HOME || DEFAULT_BROWSER_HARNESS_HOME;
-const BROWSER_HARNESS_RUNTIME_DIR = process.env.BH_RUNTIME_DIR || path.join(BROWSER_HARNESS_HOME, 'runtime');
 const BROWSER_HARNESS_RUN_ENV_KEYS = [
   'BH_HOME',
   'BROWSER_HARNESS_HOME',
@@ -352,10 +350,10 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     'Use $find-youtube-influencers and follow it faithfully.',
     'The user already confirmed the request below. Do not ask a follow-up question; apply the provided structured criteria.',
     'Use public web discovery and the official Browser Harness skill for direct YouTube verification.',
-    'The default Browser Harness daemon was health-checked immediately before this run. The server made its authenticated runtime endpoint available to this run.',
-    'BH_HOME, BH_RUNTIME_DIR, BH_TMP_DIR, and BH_AGENT_WORKSPACE are preconfigured. On macOS/Linux BH_RUNTIME_DIR keeps the original Unix-socket runtime; on Windows the TCP endpoint is copied into this writable run directory.',
-    'Read the installed browser-harness skill completely, then invoke browser-harness with the preconfigured default daemon exactly as documented. Do not invoke the legacy browser-use command.',
-    'Do not set or change BH_HOME, BROWSER_HARNESS_HOME, BH_RUNTIME_DIR, BH_RUNTIME_DIR_SHARED, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, BU_CDP_URL, or BU_CDP_WS. Do not start an isolated or remote daemon and do not substitute Computer Use.',
+    'A dedicated local headless Chrome instance was started for this run so Browser Harness cannot steal focus from the user\'s normal Chrome or desktop apps.',
+    'BH_HOME, BH_RUNTIME_DIR, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, and BU_CDP_URL are preconfigured for that dedicated browser.',
+    'Read the installed browser-harness skill completely, then invoke browser-harness with the preconfigured run daemon exactly as documented. Do not invoke the legacy browser-use command.',
+    'Do not set or change BH_HOME, BROWSER_HARNESS_HOME, BH_RUNTIME_DIR, BH_RUNTIME_DIR_SHARED, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, BU_CDP_URL, or BU_CDP_WS. Do not connect to the user\'s regular Chrome, start a cloud browser, or substitute Computer Use.',
     'Do not mix longform and Shorts in one sample. If both are requested, evaluate them as separate cohorts.',
     'Do not relax required gates. Unknown public values must remain null. Use the skill scripts for scoring and HTML rendering.',
     'Each execution is capped at 5 candidates to reduce YouTube automation and bot-detection risk.',
@@ -548,77 +546,37 @@ function runBrowserHarnessProbe(env) {
   });
 }
 
-function browserHarnessRuntimeDirs(useDefaultOnly = false) {
-  const defaultRuntimeDir = path.join(DEFAULT_BROWSER_HARNESS_HOME, 'runtime');
-  const candidates = useDefaultOnly ? [defaultRuntimeDir] : [BROWSER_HARNESS_RUNTIME_DIR, defaultRuntimeDir];
-  return [...new Set(candidates.map(candidate => path.resolve(candidate)))];
-}
-
 function browserHarnessEndpointNames() {
   return process.platform === 'win32'
-    ? ['bu-default.port', 'bu.port']
-    : ['bu-default.sock', 'bu.sock', 'bu-default.port', 'bu.port'];
+    ? ['bu.port']
+    : ['bu.sock', 'bu.port'];
 }
 
-function findBrowserHarnessEndpoint(useDefaultOnly = false) {
-  for (const runtimeDir of browserHarnessRuntimeDirs(useDefaultOnly)) {
-    for (const endpointName of browserHarnessEndpointNames()) {
-      const endpointPath = path.join(runtimeDir, endpointName);
-      if (fs.existsSync(endpointPath)) {
-        return {
-          runtimeDir,
-          endpointPath,
-          endpointName,
-          kind: path.extname(endpointName).slice(1),
-          shared: endpointName.startsWith('bu-default.')
-        };
-      }
+function findBrowserHarnessEndpoint(runtimeDir) {
+  for (const endpointName of browserHarnessEndpointNames()) {
+    const endpointPath = path.join(runtimeDir, endpointName);
+    if (fs.existsSync(endpointPath)) {
+      return {
+        runtimeDir,
+        endpointPath,
+        endpointName,
+        kind: path.extname(endpointName).slice(1)
+      };
     }
   }
   return null;
 }
 
-function prepareBrowserRuntime(browserRuntimeDir) {
-  let probe = runBrowserHarnessProbe(Object.assign({}, process.env));
-  let useDefaultRuntime = false;
+function prepareBrowserRuntime(browserEnv, browserRuntimeDir) {
+  const probe = runBrowserHarnessProbe(browserEnv);
+  const sourceEndpoint = findBrowserHarnessEndpoint(browserRuntimeDir);
 
-  if (probe.error || probe.status !== 0) {
-    const firstProbe = probe;
-    probe = runBrowserHarnessProbe(withoutBrowserHarnessRunEnv());
-    if (probe.error || probe.status !== 0) {
-      const details = [firstProbe, probe]
-        .map(result => String((result.stderr || result.stdout || (result.error && result.error.message) || '')).trim())
-        .filter(Boolean)
-        .join('\n')
-        .slice(0, 2500);
-      const err = new Error([
-        'Browser Harness가 Chrome에 연결되지 않았습니다.',
-        '이전 실행 환경을 제거한 기본 로컬 데몬 재연결도 실패했습니다.',
-        'chrome://inspect/#remote-debugging에서 원격 디버깅을 허용한 뒤 UI를 다시 실행해 주세요.',
-        details
-      ].filter(Boolean).join('\n'));
-      err.statusCode = 503;
-      throw err;
-    }
-    useDefaultRuntime = true;
-  }
-
-  let sourceEndpoint = findBrowserHarnessEndpoint(useDefaultRuntime);
-  if (!sourceEndpoint) {
-    probe = runBrowserHarnessProbe(withoutBrowserHarnessRunEnv());
-    if (!probe.error && probe.status === 0) {
-      useDefaultRuntime = true;
-      sourceEndpoint = findBrowserHarnessEndpoint(true);
-    }
-  }
-
-  if (!sourceEndpoint) {
-    const checkedPaths = browserHarnessRuntimeDirs(useDefaultRuntime)
-      .flatMap(runtimeDir => browserHarnessEndpointNames().map(endpointName => path.join(runtimeDir, endpointName)));
+  if (probe.error || probe.status !== 0 || !sourceEndpoint) {
+    const checkedPaths = browserHarnessEndpointNames().map(endpointName => path.join(browserRuntimeDir, endpointName));
     const details = String((probe.stderr || probe.stdout || (probe.error && probe.error.message) || '')).trim().slice(0, 1500);
     const err = new Error([
-      `Browser Harness 데몬 엔드포인트를 찾지 못했습니다: ${[...new Set(checkedPaths)].join(', ')}`,
-      '이전 실행 환경을 제거한 기본 로컬 데몬 재연결도 실패했습니다.',
+      'Browser Harness가 전용 백그라운드 Chrome에 연결되지 않았습니다.',
+      `데몬 엔드포인트 확인 경로: ${checkedPaths.join(', ')}`,
       details
     ].filter(Boolean).join('\n'));
     err.statusCode = 503;
@@ -635,7 +593,7 @@ function prepareBrowserRuntime(browserRuntimeDir) {
     }
     return {
       runtimeDir: sourceEndpoint.runtimeDir,
-      runtimeShared: sourceEndpoint.shared ? '1' : '0',
+      runtimeShared: '0',
       endpointKind: 'sock'
     };
   }
@@ -651,11 +609,36 @@ function prepareBrowserRuntime(browserRuntimeDir) {
     throw err;
   }
 
-  fs.copyFileSync(sourceEndpoint.endpointPath, path.join(browserRuntimeDir, 'bu-default.port'));
-  const sourceStem = sourceEndpoint.shared ? 'bu-default' : 'bu';
-  const pidSource = path.join(sourceEndpoint.runtimeDir, `${sourceStem}.pid`);
-  if (fs.existsSync(pidSource)) fs.copyFileSync(pidSource, path.join(browserRuntimeDir, 'bu-default.pid'));
-  return { runtimeDir: browserRuntimeDir, runtimeShared: '1', endpointKind: 'port' };
+  return { runtimeDir: browserRuntimeDir, runtimeShared: '0', endpointKind: 'port' };
+}
+
+function createBrowserRuntimeDir(browserRunHome) {
+  if (process.platform === 'win32') return path.join(browserRunHome, 'runtime');
+  return fs.mkdtempSync(path.join('/tmp', 'youtube-bh-'));
+}
+
+function cleanupExternalBrowserRuntime(browserRuntimeDir) {
+  if (process.platform === 'win32' || !browserRuntimeDir) return;
+  const resolved = path.resolve(browserRuntimeDir);
+  if (path.dirname(resolved) !== path.resolve('/tmp') || !path.basename(resolved).startsWith('youtube-bh-')) return;
+  try { fs.rmSync(resolved, { recursive: true, force: true }); } catch (_) {}
+}
+
+function cleanupBrowserResources(job) {
+  if (!job || job.browserResourcesCleaned) return;
+  job.browserResourcesCleaned = true;
+  if (job.browserEnv) {
+    spawnSync(BROWSER_HARNESS_BIN, ['--reload'], {
+      cwd: WORKSPACE,
+      env: job.browserEnv,
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+      shell: BROWSER_HARNESS_NEEDS_SHELL
+    });
+  }
+  stopBackgroundBrowser(job.backgroundBrowser);
+  cleanupExternalBrowserRuntime(job.browserRuntimeDir);
 }
 
 function startCodexRun(query, criteria, options = {}) {
@@ -693,16 +676,42 @@ function startCodexRun(query, criteria, options = {}) {
   const executionRoot = path.join(RUNS_DIR, id);
   fs.mkdirSync(executionRoot, { recursive: true });
   const browserRunHome = path.join(executionRoot, '.browser-harness');
-  const browserRuntimeDir = path.join(browserRunHome, 'runtime');
+  const browserRuntimeDir = createBrowserRuntimeDir(browserRunHome);
   const browserTmpDir = path.join(browserRunHome, 'tmp');
   const browserWorkspaceDir = path.join(browserRunHome, 'agent-workspace');
   fs.mkdirSync(browserRuntimeDir, { recursive: true });
   fs.mkdirSync(browserTmpDir, { recursive: true });
   fs.mkdirSync(browserWorkspaceDir, { recursive: true });
+  let backgroundBrowser;
+  let browserEnv;
   let browserRuntime;
   try {
-    browserRuntime = prepareBrowserRuntime(browserRuntimeDir);
+    backgroundBrowser = startBackgroundBrowser({ profileDir: path.join(browserRunHome, 'chrome-profile') });
+    browserEnv = Object.assign(withoutBrowserHarnessRunEnv(), {
+      BROWSER_HARNESS_BIN: BROWSER_HARNESS_BIN,
+      BH_HOME: browserRunHome,
+      BROWSER_HARNESS_HOME: browserRunHome,
+      BH_RUNTIME_DIR: browserRuntimeDir,
+      BH_RUNTIME_DIR_SHARED: '0',
+      BH_TMP_DIR: browserTmpDir,
+      BH_AGENT_WORKSPACE: browserWorkspaceDir,
+      BU_NAME: `youtube-${crypto.randomBytes(6).toString('hex')}`,
+      BU_CDP_URL: backgroundBrowser.cdpUrl
+    });
+    browserRuntime = prepareBrowserRuntime(browserEnv, browserRuntimeDir);
   } catch (error) {
+    if (browserEnv) {
+      spawnSync(BROWSER_HARNESS_BIN, ['--reload'], {
+        cwd: WORKSPACE,
+        env: browserEnv,
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+        shell: BROWSER_HARNESS_NEEDS_SHELL
+      });
+    }
+    stopBackgroundBrowser(backgroundBrowser);
+    cleanupExternalBrowserRuntime(browserRuntimeDir);
     project.status = 'failed';
     project.last_error = error.message;
     project.updated_at = new Date().toISOString();
@@ -737,7 +746,11 @@ function startCodexRun(query, criteria, options = {}) {
     reportUrl,
     isExpansion: Boolean(options.isExpansion),
     batchNumber: Math.max(1, Number(options.batchNumber || 1)),
-    pipelineStageStatus: new Map()
+    pipelineStageStatus: new Map(),
+    backgroundBrowser,
+    browserEnv,
+    browserRuntimeDir,
+    browserResourcesCleaned: false
   };
   runs.set(id, job);
   updateProjectExecution(job, 'running');
@@ -765,15 +778,10 @@ function startCodexRun(query, criteria, options = {}) {
 
   const child = spawn(CODEX_BIN, args, {
     cwd: WORKSPACE,
-    env: Object.assign(withoutBrowserHarnessRunEnv(), {
+    env: Object.assign(browserEnv, {
       NO_COLOR: '1',
-      BROWSER_HARNESS_BIN: BROWSER_HARNESS_BIN,
-      BH_HOME: browserRunHome,
-      BROWSER_HARNESS_HOME: browserRunHome,
       BH_RUNTIME_DIR: browserRuntime.runtimeDir,
-      BH_RUNTIME_DIR_SHARED: browserRuntime.runtimeShared,
-      BH_TMP_DIR: browserTmpDir,
-      BH_AGENT_WORKSPACE: browserWorkspaceDir
+      BH_RUNTIME_DIR_SHARED: browserRuntime.runtimeShared
     }),
     windowsHide: true,
     shell: CODEX_NEEDS_SHELL
@@ -788,10 +796,12 @@ function startCodexRun(query, criteria, options = {}) {
     job.finishedAt = new Date().toISOString();
     updateProjectExecution(job, 'failed', error.message);
     emit(job, { type: 'server.failed', source: 'server', message: error.message });
+    cleanupBrowserResources(job);
     cleanupExecutionRoot(job);
     finishStreams(job);
   });
   child.on('close', code => {
+    cleanupBrowserResources(job);
     if (job.status === 'cancelled' || job.status === 'failed') {
       cleanupExecutionRoot(job);
       return;
@@ -1052,6 +1062,8 @@ function cancelJob(job) {
   if (job.child && !job.child.killed) job.child.kill();
   updateProjectExecution(job, 'cancelled', '사용자가 조사를 중지했습니다.');
   emit(job, { type: 'server.cancelled', source: 'server', message: '사용자가 조사를 중지했습니다.' });
+  cleanupBrowserResources(job);
+  cleanupExecutionRoot(job);
   setTimeout(() => finishStreams(job), 100);
   return true;
 }
@@ -1086,14 +1098,7 @@ const browserHarnessVersionProbe = spawnSync(BROWSER_HARNESS_BIN, ['--version'],
   shell: BROWSER_HARNESS_NEEDS_SHELL
 });
 const browserHarnessVersion = String(browserHarnessVersionProbe.stdout || browserHarnessVersionProbe.stderr || '').trim();
-const browserHarnessEndpointName = process.platform === 'win32' ? 'bu-default.port' : 'bu-default.sock';
-const browserHarnessEndpointPath = path.join(BROWSER_HARNESS_RUNTIME_DIR, browserHarnessEndpointName);
-
-function browserHarnessEndpointReady() {
-  if (!fs.existsSync(browserHarnessEndpointPath)) return false;
-  if (process.platform === 'win32') return true;
-  try { return fs.statSync(browserHarnessEndpointPath).isSocket(); } catch (_) { return false; }
-}
+const backgroundChromeBin = resolveChromeBin();
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
@@ -1101,8 +1106,9 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, {
       ok: versionProbe.status === 0 && browserHarnessVersionProbe.status === 0,
       codex_version: codexVersion || null,
-      browser_harness_ready: browserHarnessVersionProbe.status === 0 && browserHarnessEndpointReady(),
+      browser_harness_ready: browserHarnessVersionProbe.status === 0 && Boolean(backgroundChromeBin),
       browser_harness_version: browserHarnessVersion || null,
+      background_browser: backgroundChromeBin ? 'local-headless-chrome' : null,
       workspace: WORKSPACE,
       projects_path: PROJECTS_DIR,
       requested_workspace: REQUESTED_WORKSPACE,

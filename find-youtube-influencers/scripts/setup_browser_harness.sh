@@ -135,58 +135,9 @@ if [[ ! -f "$browser_skill_path" ]]; then
   trap - EXIT
 fi
 
-if ((!skip_connection_check)); then
-  log 'Chrome 연결과 Browser Harness 데몬을 확인하는 중입니다...'
-  probe_log="$(mktemp "${TMPDIR:-/tmp}/browser-harness-probe.XXXXXX.log")"
-  if ! printf '%s\n' 'print(page_info())' | "$browser_harness" > "$probe_log" 2>&1; then
-    doctor_log="$(mktemp "${TMPDIR:-/tmp}/browser-harness-doctor.XXXXXX.log")"
-    "$browser_harness" --doctor > "$doctor_log" 2>&1 || true
-    log 'Browser Harness가 Chrome에 연결되지 않았습니다.'
-    log 'Chrome에서 chrome://inspect/#remote-debugging 을 열어'
-    log "'Allow remote debugging for this browser instance'를 켜고 허용한 뒤 다시 실행해 주세요."
-    sed -n '1,120p' "$probe_log" >&2
-    sed -n '1,120p' "$doctor_log" >&2
-    rm -f -- "$probe_log" "$doctor_log"
-    exit 1
-  fi
-  rm -f -- "$probe_log"
-fi
-
-if [[ -n "${BH_HOME:-}" ]]; then
-  harness_home="$BH_HOME"
-elif [[ -n "${BROWSER_HARNESS_HOME:-}" ]]; then
-  harness_home="$BROWSER_HARNESS_HOME"
-elif [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
-  harness_home="${XDG_CONFIG_HOME}/browser-harness"
-else
-  harness_home="${HOME}/.config/browser-harness"
-fi
-runtime_dir="${BH_RUNTIME_DIR:-${harness_home}/runtime}"
-endpoint_path=''
-for candidate_path in \
-  "${runtime_dir}/bu-default.sock" \
-  "${runtime_dir}/bu.sock"; do
-  if [[ -S "$candidate_path" ]]; then
-    endpoint_path="$candidate_path"
-    break
-  fi
-done
-if [[ -z "$endpoint_path" ]]; then
-  for candidate_path in \
-    "${runtime_dir}/bu-default.port" \
-    "${runtime_dir}/bu.port"; do
-    if [[ -s "$candidate_path" ]]; then
-      endpoint_path="$candidate_path"
-      break
-    fi
-  done
-fi
-
-if ((!skip_connection_check)) && [[ -z "$endpoint_path" ]]; then
-  log "Browser Harness 데몬 엔드포인트가 생성되지 않았습니다: ${runtime_dir}/bu-default.sock 또는 ${runtime_dir}/bu-default.port"
-  exit 1
-fi
-
 version="$($browser_harness --version 2>&1 | tr '\n' ' ')"
 log "Browser Harness 준비 완료: ${version}"
+if ((!skip_connection_check)); then
+  log '조사를 시작할 때 전용 백그라운드 Chrome 연결을 자동으로 확인합니다.'
+fi
 printf '%s\n' "$browser_harness"
