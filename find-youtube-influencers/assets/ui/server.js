@@ -100,6 +100,7 @@ function publicRun(job) {
     status: job.status,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt || null,
+    targetPassCount: Math.max(1, Number(job.targetPassCount || 5)),
     exitCode: job.exitCode,
     error: job.error || null,
     result: job.result || job.partialResult || null
@@ -457,6 +458,7 @@ function updateProjectExecution(job, status, errorMessage = null) {
   manifest.updated_at = now;
   manifest.candidate_count = candidates.length;
   manifest.pass_count = candidates.filter(candidate => candidate.status === 'PASS').length;
+  manifest.target_pass_count = Math.max(1, Number(job.targetPassCount || manifest.target_pass_count || 5));
   manifest.report_url = job.reportUrl;
   writeJsonAtomic(manifestPath, manifest);
 }
@@ -504,6 +506,7 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     '',
     '[Additional batch]',
     `This is sequential batch ${Math.max(2, Number(options.batchNumber || 2))}. Return up to 5 NEW candidates that are not in the exclusion list below.`,
+    `The cumulative PASS target is ${Math.max(1, Number(options.targetPassCount || 5))}; the project currently has ${Math.max(0, Number(options.currentPassCount || 0))} PASS. Verify candidates sequentially and stop this batch as soon as the cumulative PASS target is reached, or after 5 new candidates have been verified.`,
     'Treat matching channel URLs as duplicates. Also avoid the same channel when only the channel name matches.',
     'Read the existing candidates.json, scored-candidates.json, final-result.json, and influencer-report.html in the project folder before discovery.',
     'Do not reopen or re-research an existing channel unless it is necessary only to repair a clearly incomplete saved record. Do a fresh discovery pass for new candidates.',
@@ -645,6 +648,7 @@ function updateProjectLiveCounts(job, liveResult) {
   manifest.updated_at = new Date().toISOString();
   manifest.candidate_count = candidates.length;
   manifest.pass_count = candidates.filter(candidate => candidate.status === 'PASS').length;
+  manifest.target_pass_count = Math.max(1, Number(job.targetPassCount || manifest.target_pass_count || 5));
   manifest.report_url = job.reportUrl;
   writeJsonAtomic(manifestPath, manifest);
 }
@@ -675,7 +679,8 @@ function emitLiveScoredResult(job) {
     project_path: job.projectDir,
     report_url: job.reportUrl,
     report_available: fs.existsSync(path.join(job.runDir, 'influencer-report.html')),
-    batch_number: job.batchNumber
+    batch_number: job.batchNumber,
+    target_pass_count: job.targetPassCount
   });
 }
 
@@ -898,6 +903,10 @@ function startCodexRun(query, criteria, options = {}) {
     ({ projectDir, manifest: project } = createProject(query, criteria, projectId));
   }
   const storedExclusions = options.isExpansion ? projectExclusions(projectDir) : [];
+  const currentPassCount = options.isExpansion ? Math.max(0, Number(project.pass_count || 0)) : 0;
+  const currentTargetPassCount = Math.max(1, Number(project.target_pass_count || criteria.result_count || 5));
+  const additionalPassCount = options.isExpansion ? Math.min(5, Math.max(0, Number(options.additionalPassCount || 0))) : 0;
+  const targetPassCount = Math.min(100, currentTargetPassCount + additionalPassCount);
   const excludeChannels = mergeCandidates(storedExclusions, options.excludeChannels || [])
     .map(candidate => ({
       name: String(candidate.name || candidate.channel_name || '').trim(),
@@ -953,7 +962,12 @@ function startCodexRun(query, criteria, options = {}) {
   }
   const outputPath = path.join(executionRoot, 'codex-result.json');
   const reportUrl = projectReportUrl(projectId);
-  const prompt = buildPrompt(query, criteria, projectDir, Object.assign({}, options, { excludeChannels }));
+  if (options.isExpansion && targetPassCount !== currentTargetPassCount) {
+    project.target_pass_count = targetPassCount;
+    project.updated_at = new Date().toISOString();
+    writeJsonAtomic(path.join(projectDir, 'project.json'), project);
+  }
+  const prompt = buildPrompt(query, criteria, projectDir, Object.assign({}, options, { excludeChannels, currentPassCount, targetPassCount }));
   const job = {
     id,
     status: 'starting',
@@ -976,6 +990,7 @@ function startCodexRun(query, criteria, options = {}) {
     reportUrl,
     isExpansion: Boolean(options.isExpansion),
     batchNumber: Math.max(1, Number(options.batchNumber || 1)),
+    targetPassCount,
     pipelineStageStatus: new Map(),
     backgroundBrowser,
     browserEnv,
@@ -1004,6 +1019,7 @@ function startCodexRun(query, criteria, options = {}) {
     type: 'server.started',
     source: 'server',
     run_id: id,
+    target_pass_count: job.targetPassCount,
     project_id: projectId,
     project_path: projectDir,
     report_url: reportUrl,
@@ -1395,8 +1411,12 @@ const server = http.createServer(async (req, res) => {
       const projectId = String(body.project_id || '').trim();
       const isExpansion = Boolean(body.is_expansion);
       if (isExpansion && !projectId) return json(res, 400, { error: '추가 조사에는 기존 프로젝트 ID가 필요합니다.' });
+      const rawAdditionalPassCount = body.additional_pass_count == null ? 0 : Number(body.additional_pass_count);
+      if (!Number.isInteger(rawAdditionalPassCount) || rawAdditionalPassCount < 0 || rawAdditionalPassCount > 5) {
+        return json(res, 400, { error: '추가할 PASS 목표 인원은 1~5명 중에서 선택해 주세요.' });
+      }
       const batchNumber = Math.max(1, Math.min(20, Number(body.batch_number || (isExpansion ? 2 : 1))));
-      const job = startCodexRun(query, criteria, { isExpansion, batchNumber, excludeChannels, projectId });
+      const job = startCodexRun(query, criteria, { isExpansion, batchNumber, excludeChannels, projectId, additionalPassCount: rawAdditionalPassCount });
       return json(res, 202, {
         runId: job.id,
         eventsUrl: `/api/runs/${job.id}/events`,
@@ -1404,7 +1424,8 @@ const server = http.createServer(async (req, res) => {
         batchNumber,
         projectId: job.projectId,
         projectPath: job.projectDir,
-        reportUrl: job.reportUrl
+        reportUrl: job.reportUrl,
+        targetPassCount: job.targetPassCount
       });
     } catch (error) {
       return json(res, error.statusCode || 400, { error: error.message, activeRunId: error.activeRunId || null });
@@ -1484,11 +1505,14 @@ if (require.main === module) {
 
 module.exports = {
   server,
+  publicRun,
   candidateArray,
   advertisingExperienceLabel,
   videoAdvertisingLabel,
   scoredCandidateToUi,
   scoredPayloadToUiResult,
   mergeCandidates,
-  projectPayload
+  projectPayload,
+  updateProjectExecution,
+  updateProjectLiveCounts
 };
