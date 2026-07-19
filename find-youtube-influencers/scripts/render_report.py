@@ -19,6 +19,14 @@ STATUS_LABELS = {
     "FAIL": "FAIL",
     "UNVERIFIED": "UNVERIFIED",
 }
+SCORE_COMPONENT_LABELS = {
+    "product_fit": "상품 적합성",
+    "audience_fit": "시청자 적합성",
+    "engagement": "참여도",
+    "reach": "도달력",
+    "advertising_experience": "광고 경험",
+    "activity": "활동성",
+}
 
 
 def esc(value: Any) -> str:
@@ -60,6 +68,17 @@ def number(value: Any, digits: int = 0) -> str:
     if digits == 0:
         return f"{numeric:,.0f}"
     return f"{numeric:,.{digits}f}"
+
+
+def score_display(candidate: dict[str, Any]) -> str:
+    score = candidate.get("weighted_recommendation_score")
+    if score is not None:
+        return f"{number(score, 1)} / 100"
+    missing = text_list(candidate.get("score_components_missing"))
+    if missing:
+        labels = [SCORE_COMPONENT_LABELS.get(component, component) for component in missing]
+        return f"미산정 ({'·'.join(labels)} 점수 없음)"
+    return "미산정 (일부 정성 점수 없음)"
 
 
 def subscriber_display(candidate: dict[str, Any]) -> str:
@@ -177,8 +196,7 @@ def candidate_card(candidate: dict[str, Any], rank: int | None = None) -> str:
     failure = ""
     if status != "PASS":
         failure = f'<div class="failure"><strong>판정 근거</strong><br>{esc(failure_text(candidate))}</div>'
-    score = candidate.get("weighted_recommendation_score")
-    score_html = number(score, 1) if score is not None else "공개 근거 부족"
+    score_html = score_display(candidate)
     return f"""
     <article class="candidate-card" id="candidate-{esc(candidate.get('channel_name') or rank or 'item')}">
       <header class="candidate-head">
@@ -190,7 +208,7 @@ def candidate_card(candidate: dict[str, Any], rank: int | None = None) -> str:
         <div><span>댓글 합계</span><strong>{number(candidate.get('comment_total'))}</strong></div>
         <div><span>평균 조회수</span><strong>{number(candidate.get('average_views'))}</strong></div>
         <div><span>댓글/조회수</span><strong>{number(candidate.get('engagement_by_views'), 3)}%</strong></div>
-        <div><span>추천 점수</span><strong>{score_html}</strong></div>
+        <div><span>종합 점수(참고)</span><strong>{esc(score_html)}</strong></div>
       </div>
       {failure}
       <dl class="facts">{narrative}</dl>
@@ -308,6 +326,7 @@ def render(payload: dict[str, Any]) -> str:
       <div class="kpi"><span>탈락·검증 불가</span><strong>{number(other_count)}</strong></div>
     </section>
     <section class="intro"><h2 style="margin-top:0">결론</h2><p>{esc(conclusion)}</p></section>
+    <section class="panel"><h2 style="margin-top:0">판정과 점수 읽는 법</h2><p><strong>PASS는 요청한 모든 필수 조건을 통과했다는 뜻입니다.</strong> 종합 점수는 상품·시청자·참여도·도달력·광고 경험·활동성의 6개 정성 점수가 모두 있을 때만 계산하는 참고값입니다. 광고·협찬 경험을 필수 조건으로 요청하지 않았다면 광고 경험 점수가 미산정이어도 PASS가 가능합니다.</p></section>
     <h2>후보 한눈에 보기</h2><div class="table-wrap"><table><thead><tr><th>순위</th><th>채널</th><th>구독자</th><th>최근 댓글</th><th>합계</th><th>평균 조회수</th><th>판정</th></tr></thead><tbody>{summary_table(candidates)}</tbody></table></div>
     <h2>PASS 상세 분석</h2>{pass_cards or '<div class="panel muted">모든 필수 조건을 통과한 채널이 없습니다.</div>'}
     <h2>NEAR MATCH</h2>{near_cards or '<div class="panel muted">근접 후보가 없습니다.</div>'}

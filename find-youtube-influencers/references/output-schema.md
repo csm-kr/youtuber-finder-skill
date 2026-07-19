@@ -182,12 +182,14 @@
 - `engagement_by_views`
 - `days_since_latest_upload`
 - `metric_window_complete`
-- `weighted_recommendation_score`: 0~100. 여섯 점수 구성요소가 모두 있을 때만 값 생성
+- `weighted_recommendation_score`: 0~100. 여섯 점수 구성요소가 모두 있을 때만 값 생성. UI와 보고서에서는 `종합 점수(참고)`로 표시하고, `null`이면 `공개 근거 부족`이 아니라 `score_components_missing`을 이용해 `미산정 (광고 경험 점수 없음)`처럼 이유를 명시
 - `score_coverage`: 확인된 가중치 비율
 - `score_components_missing`
 - `status`: `PASS`, `NEAR MATCH`, `FAIL`, `UNVERIFIED`
 - `failure_reasons`: 실제값, 요구값, 차이를 포함한 필수 조건 실패 목록
 - `verification_issues`: 판정을 막은 누락·근사·증거 문제
+
+`PASS`는 필수 게이트 통과 상태이며 `weighted_recommendation_score`의 계산 여부와 독립적이다. 예를 들어 `sponsored_content_required: false`인 조사에서는 광고 경험 점수가 `null`이어도 나머지 필수 게이트를 모두 통과하면 `PASS`다.
 
 ## 최종 Markdown
 

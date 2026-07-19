@@ -227,6 +227,9 @@ button,input,textarea{font-family:inherit;}
   <sc-if value="{{hasAutoStopReason}}" hint-placeholder-val="{{ false }}"><div role="status" style="margin-top:14px;padding:11px 14px;border:1px solid #f0cf85;border-radius:12px;background:#fff0cf;color:#8a4f00;font-size:12.5px;line-height:1.65;">{{autoStopReason}}</div></sc-if>
 
   <sc-if value="{{isExplore}}" hint-placeholder-val="{{ true }}">
+    <div role="note" style="margin-top:14px;padding:13px 15px;border:1px solid #c7dbf7;border-radius:12px;background:#f4f8fe;color:#25435f;font-size:13px;line-height:1.65;">
+      <strong>PASS와 종합 점수는 다른 값입니다.</strong> PASS는 요청한 필수 조건을 모두 통과했다는 뜻입니다. 종합 점수(참고)는 6개 정성 점수가 모두 있을 때만 계산하며, 광고·협찬 경험이 필수 조건이 아니라면 해당 점수가 미산정이어도 PASS가 가능합니다.
+    </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:18px;">
       <sc-for list="{{kpis}}" as="k" hint-placeholder-count="0">
         <button type="button" onClick="{{k.pick}}" aria-pressed="{{k.active}}" style="text-align:left;background:#ffffff;border:1.5px solid {{k.bd}};border-radius:14px;padding:14px 16px;cursor:pointer;" style-hover="border-color:#cc0000" style-focus="outline:2px solid #1f6feb;outline-offset:2px">
@@ -249,7 +252,7 @@ button,input,textarea{font-family:inherit;}
           <button type="button" onClick="{{c.open}}" style="text-align:left;background:#ffffff;border:1px solid #e5e5e5;border-radius:14px;padding:14px 16px;cursor:pointer;display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-weight:800;font-size:15px;">{{c.rankName}}</span><span style="display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:800;background:{{c.sBg}};color:{{c.sFg}};">{{c.sIcon}} {{c.sLabel}}</span></div>
             <div style="font-size:13px;color:#606060;">구독자 {{c.subs}} · 평균 댓글 {{c.cAvg}} · 평균 조회수 {{c.views}}</div>
-            <div style="font-size:13px;color:#606060;">광고 경험 {{c.ad}} · 점수 {{c.score}}</div>
+            <div style="font-size:13px;color:#606060;">광고 경험 {{c.ad}} · 종합 점수(참고) {{c.score}}</div>
           </button>
         </sc-for>
       </div>
@@ -257,11 +260,11 @@ button,input,textarea{font-family:inherit;}
     <sc-if value="{{isDesktop}}" hint-placeholder-val="{{ true }}">
       <div style="margin-top:16px;background:#ffffff;border:1px solid #e5e5e5;border-radius:16px;overflow-x:auto;">
         <div role="table" aria-label="조사 후보 목록. 행을 클릭하면 상세가 열립니다." style="font-size:13.5px;min-width:1120px;">
-          <div role="row" style="display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 100px;align-items:center;color:#606060;font-size:12px;border-bottom:1px solid #e5e5e5;">
-            <span role="columnheader" style="padding:12px 14px;">순위 · 채널</span><span role="columnheader" style="padding:12px 10px;">상태</span><span role="columnheader" style="padding:12px 10px;text-align:right;">구독자</span><span role="columnheader" style="padding:12px 10px;text-align:right;">댓글 합계</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 댓글</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 조회수</span><span role="columnheader" style="padding:12px 10px;">최신 업로드</span><span role="columnheader" style="padding:12px 10px;">광고 경험</span><span role="columnheader" style="padding:12px 10px;">근거</span><span role="columnheader" style="padding:12px 14px;text-align:right;">점수</span>
+          <div role="row" style="display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 165px;align-items:center;color:#606060;font-size:12px;border-bottom:1px solid #e5e5e5;">
+            <span role="columnheader" style="padding:12px 14px;">순위 · 채널</span><span role="columnheader" style="padding:12px 10px;">상태</span><span role="columnheader" style="padding:12px 10px;text-align:right;">구독자</span><span role="columnheader" style="padding:12px 10px;text-align:right;">댓글 합계</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 댓글</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 조회수</span><span role="columnheader" style="padding:12px 10px;">최신 업로드</span><span role="columnheader" style="padding:12px 10px;">광고 경험</span><span role="columnheader" style="padding:12px 10px;">근거</span><span role="columnheader" style="padding:12px 14px;text-align:right;">종합 점수(참고)</span>
           </div>
           <sc-for list="{{candidateRows}}" as="c" hint-placeholder-count="0">
-            <button type="button" role="row" onClick="{{c.open}}" onKeyDown="{{c.keyOpen}}" style="width:100%;display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 100px;align-items:center;text-align:left;border:none;border-bottom:1px solid #eeeeee;background:#ffffff;color:#0f0f0f;padding:0;cursor:pointer;" style-hover="background:#f2f2f2" style-focus="outline:2px solid #1f6feb;outline-offset:-2px">
+            <button type="button" role="row" onClick="{{c.open}}" onKeyDown="{{c.keyOpen}}" style="width:100%;display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 165px;align-items:center;text-align:left;border:none;border-bottom:1px solid #eeeeee;background:#ffffff;color:#0f0f0f;padding:0;cursor:pointer;" style-hover="background:#f2f2f2" style-focus="outline:2px solid #1f6feb;outline-offset:-2px">
               <span role="cell" style="padding:11px 14px;font-weight:700;">{{c.rankName}}</span>
               <span role="cell" style="padding:11px 10px;"><span style="display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:800;background:{{c.sBg}};color:{{c.sFg}};white-space:nowrap;">{{c.sIcon}} {{c.sLabel}}</span></span>
               <span role="cell" style="padding:11px 10px;text-align:right;">{{c.subs}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.cTot}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.cAvg}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.views}}</span><span role="cell" style="padding:11px 10px;white-space:nowrap;">{{c.up}}</span><span role="cell" style="padding:11px 10px;">{{c.ad}}</span><span role="cell" style="padding:11px 10px;">{{c.ev}}</span><span role="cell" style="padding:11px 14px;text-align:right;font-weight:700;">{{c.score}}</span>
@@ -331,7 +334,7 @@ button,input,textarea{font-family:inherit;}
                 <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
                   <span style="font-size:15px;font-weight:800;">{{p.rank}}. {{p.name}}</span>
                   <a href="{{p.url}}" target="_blank" rel="noopener" aria-label="{{p.name}} 채널을 YouTube 새 창에서 열기" style="font-size:13px;">채널 보기 ↗</a>
-                  <span style="margin-left:auto;font-size:13px;font-weight:800;color:#137333;">추천 점수 {{p.score}}</span>
+                  <span style="margin-left:auto;font-size:13px;font-weight:800;color:#137333;">종합 점수(참고) {{p.score}}</span>
                 </div>
                 <p style="font-size:14px;line-height:1.7;color:#4d4d4d;margin:8px 0 0;">{{p.why}}</p>
               </div>
@@ -357,7 +360,7 @@ button,input,textarea{font-family:inherit;}
         <section id="rp-top" style="margin-top:26px;">
           <h3 style="font-size:17px;font-weight:800;margin:0 0 10px;">가장 추천하는 채널</h3>
           <div style="border:1.5px solid #137333;border-radius:14px;padding:16px 20px;background:#f6fbf7;">
-            <div style="font-size:16px;font-weight:800;color:#137333;">1위 · 멍냥일기 <span style="font-size:13px;font-weight:700;">(추천 점수 92)</span></div>
+            <div style="font-size:16px;font-weight:800;color:#137333;">1위 · 멍냥일기 <span style="font-size:13px;font-weight:700;">(종합 점수 92 / 100)</span></div>
             <p style="font-size:14px;line-height:1.7;color:#4d4d4d;margin:8px 0 0;">모든 필수 게이트를 여유 있게 충족하고, 최근 3개 일반 영상 평균 댓글 507.33개로 참여도가 표본 중 가장 높습니다. 사료 브랜드 유료광고 2건의 검증된 경험이 있어 애견 간식 캠페인과의 적합성이 가장 큽니다.</p>
           </div>
         </section>
@@ -1061,6 +1064,22 @@ class Component extends DCLogic {
   // ---------- research (service adapter) ----------
   clip(s,n){ s=String(s==null?'':s).replace(/\s+/g,' ').trim(); return s.length>n?s.slice(0,n-1)+'…':s; }
 
+  normalizeScoreLabel(value){
+    const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
+    const statusOnlyLabel=/^(PASS|FAIL|UNVERIFIED|NEAR(?: MATCH)?)(?:\s+\d+위)?$/i.test(text);
+    if(!text||text==='공개 근거 부족'||statusOnlyLabel) return '미산정 · 일부 정성 점수 없음';
+    return text;
+  }
+
+  scoreDisplay(score,label){
+    const numeric=Number(score);
+    if(score!=null&&Number.isFinite(numeric)) {
+      const displayed=Number.isInteger(numeric)?String(numeric):numeric.toFixed(1);
+      return displayed+' / 100';
+    }
+    return this.normalizeScoreLabel(label);
+  }
+
   compactAdExperience(value){
     const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
     if(!text) return '확인 불가';
@@ -1094,7 +1113,7 @@ class Component extends DCLogic {
       engagement:c.engagement_by_views==null?null:c.engagement_by_views,
       up:c.latest_upload||null, ad:c.advertising_experience||null,
       ev:c.evidence_completeness||'부족', score:c.score==null?null:c.score,
-      scoreLabel:c.score_label||'공개 근거 부족', checkedAt:c.checked_at||this.state.checkedAt||'확인 불가',
+      scoreLabel:this.normalizeScoreLabel(c.score_label), checkedAt:c.checked_at||this.state.checkedAt||'확인 불가',
       fitSummary:c.fit_summary||'', recommendationReason:c.recommendation_reason||'',
       audienceSummary:c.audience_summary||'', productStyle:c.product_style||'',
       contentIdea:c.content_idea||'', adDetail:this.advertisingDetail(c.advertising_experience,c.advertising_detail), cautions:c.cautions||'',
@@ -1343,7 +1362,7 @@ class Component extends DCLogic {
     if (this._cands) return this._cands;
     const V=(t,d,v,c,url=null,adLabel='확인 불가')=>({t,d,v,c,url,adLabel});
     this._cands = [
-      {id:1,name:'한끼두끼',url:'https://www.youtube.com/@HankkiDookki12',status:'PASS',rank:1,subs:8690,subsDisplay:'8.69천명',cTot:271,cAvg:90.33,views:9683,engagement:0.9329,up:'2026-07-13',ad:'확인되지 않음',ev:'부분',score:null,scoreLabel:'공개 근거 부족',checkedAt:'2026-07-15',
+      {id:1,name:'한끼두끼',url:'https://www.youtube.com/@HankkiDookki12',status:'PASS',rank:1,subs:8690,subsDisplay:'8.69천명',cTot:271,cAvg:90.33,views:9683,engagement:0.9329,up:'2026-07-13',ad:'확인되지 않음',ev:'부분',score:null,scoreLabel:'미산정 · 광고 경험 점수 없음',checkedAt:'2026-07-15',
         videos:[
           V('✨한끼의 밧드·채반·믹싱볼 총 집합 세일할 때 하나씩 사보는게 제맛','2026-07-13',6424,102,'https://www.youtube.com/watch?v=InwC_ye-p40','표시 없음'),
           V('✨배달보다 맛있는 컬리 밀키트 한끼~!','2026-07-09',6891,77,'https://www.youtube.com/watch?v=5KAWT7-8Mhg','표시 없음'),
@@ -1355,7 +1374,7 @@ class Component extends DCLogic {
         contentIdea:'‘컬리 아침 재구매템’ 편에서 그래놀라 3종의 요거트 조합·식감·1회분 가격 비교',
         adDetail:'최근 3개 일반 영상에서는 광고 표시가 확인되지 않았으며 채널 전체 광고 경험은 확인되지 않음',
         cautions:'평균 조회수는 약 9.7천 회로 작습니다. 협찬 전 제품 설명력과 유료광고 진행 의향을 먼저 확인해야 합니다.',
-        fit:'식품 구매·재구매 리뷰 맥락이 그래놀라 제품 소개와 직접 연결됩니다.', safety:'공개 근거 부족',
+        fit:'식품 구매·재구매 리뷰 맥락이 그래놀라 제품 소개와 직접 연결됩니다.', safety:'광고·협찬 이력은 공개 정보에서 확인하지 못했습니다.',
         summary:'구독자 규모는 작지만 최근 댓글/조회수 비율이 높고 식품 구매 리뷰 맥락이 선명합니다.'},
       {id:2,name:'댕댕이네 부엌',url:'https://www.youtube.com/@dangdang-kitchen',status:'PASS',rank:2,subs:128000,cTot:641,cAvg:213.67,views:98420,up:'2026-07-10',ad:'있음',ev:'완전',score:87,
         videos:[V('강아지 영양 간식 3종 비교','2026-07-10',112400,247),V('노견을 위한 부드러운 간식 레시피','2026-07-01',89200,201),V('간식 급여량 계산하는 법','2026-06-22',93650,193)],
@@ -1481,7 +1500,7 @@ class Component extends DCLogic {
     const rows = shown.map(c=>{ const st=this.sty(c.status);
       return { rankName:(c.rank?c.rank+'위 · ':'')+c.name, sBg:st.bg, sFg:st.fg, sIcon:st.icon, sLabel:st.label,
         subs:this.fmt(c.subs), cTot:this.fmt(c.cTot), cAvg:this.fmt(c.cAvg), views:this.fmt(c.views), up:c.up||'확인 불가',
-        ad:this.compactAdExperience(c.ad), ev:c.ev, score:c.score==null?(c.scoreLabel||'공개 근거 부족'):String(c.score),
+        ad:this.compactAdExperience(c.ad), ev:c.ev, score:this.scoreDisplay(c.score,c.scoreLabel),
         open:()=>this.setState({sel:c.id}), keyOpen:(e)=>{if(e.key==='Enter'){this.setState({sel:c.id});}} }; });
 
     // ----- drawer -----
@@ -1492,13 +1511,13 @@ class Component extends DCLogic {
       {k:'댓글 합계',v:this.fmt(det.cTot),col:'auto'},
       {k:'평균 조회수',v:this.fmt(det.views),col:'auto'},
       {k:'댓글/조회수',v:det.engagement==null?'확인 불가':det.engagement.toFixed(3)+'%',col:'auto'},
-      {k:'추천 점수',v:det.score==null?(det.scoreLabel||'공개 근거 부족'):det.score,col:'1 / -1'} ] : [];
+      {k:'종합 점수(참고)',v:this.scoreDisplay(det.score,det.scoreLabel),col:'1 / -1'} ] : [];
     const detNarratives = det ? [
-      {k:'추천 이유',v:det.recommendationReason||det.summary||'공개 근거 부족'},
-      {k:'예상 시청자',v:det.audienceSummary||'공개 근거 부족'},
-      {k:'상품 소개 방식',v:det.productStyle||'공개 근거 부족'},
-      {k:'콘텐츠 제안',v:det.contentIdea||'공개 근거 부족'},
-      {k:'주의점',v:det.cautions||det.safety||'공개 근거 부족'} ] : [];
+      {k:'추천 이유',v:det.recommendationReason||det.summary||'추천 근거 미입력'},
+      {k:'예상 시청자',v:det.audienceSummary||'공개 자료로 확인 불가'},
+      {k:'상품 소개 방식',v:det.productStyle||'소개 방식 미확인'},
+      {k:'콘텐츠 제안',v:det.contentIdea||'콘텐츠 제안 미입력'},
+      {k:'주의점',v:det.cautions||det.safety||'주의점 미입력'} ] : [];
     const detVideos = det ? det.videos.map(v=>({t:v.t,d:v.d,v:this.fmt(v.v),c:this.fmt(v.c),url:v.url||'',hasUrl:!!v.url,noUrl:!v.url,ad:v.adLabel||'확인 불가'})) : [];
 
     // ----- progress -----
@@ -1541,8 +1560,8 @@ class Component extends DCLogic {
       4:'먹방 포맷 중심으로 간식 노출이 자연스럽고 소형견 보호자 시청층과 일치합니다.'};
     const repGlance = cands.map(c=>{ const st=this.sty(c.status);
       return {name:c.name, sBg:st.bg, sFg:st.fg, sIcon:st.icon, sLabel:st.label,
-        line:'구독자 '+this.fmt(c.subs)+' · 평균 댓글 '+this.fmt(c.cAvg)+' · 점수 '+(c.score==null?'확인 불가':c.score)}; });
-    const repPass = cands.filter(c=>c.status==='PASS').map(c=>({rank:c.rank,name:c.name,url:c.url,score:c.score,why:repPassWhy[c.rank]||c.summary}));
+        line:'구독자 '+this.fmt(c.subs)+' · 평균 댓글 '+this.fmt(c.cAvg)+' · 종합 점수(참고) '+this.scoreDisplay(c.score,c.scoreLabel)}; });
+    const repPass = cands.filter(c=>c.status==='PASS').map(c=>({rank:c.rank,name:c.name,url:c.url,score:this.scoreDisplay(c.score,c.scoreLabel),why:repPassWhy[c.rank]||c.summary}));
     const repNear = cands.filter(c=>c.status==='NEAR').map(c=>({name:c.name,reason:c.reason}));
     const repFail = cands.filter(c=>c.status==='FAIL'||c.status==='UNVERIFIED').map(c=>{ const st=this.sty(c.status); return {name:c.name,reason:c.reason,sBg:st.bg,sFg:st.fg,sLabel:st.label}; });
     const tocDefs = [['rp-title','보고서 개요'],['rp-criteria','조사 기준'],['rp-kpi','조사 규모'],['rp-conclusion','결론'],['rp-glance','후보 한눈에 보기'],['rp-pass','PASS 상세 분석'],['rp-near','NEAR MATCH'],['rp-fail','FAIL / UNVERIFIED'],['rp-top','가장 추천하는 채널'],['rp-dropout','주요 탈락 원인'],['rp-next','다음 행동'],['rp-method','방법론 · 한계']];

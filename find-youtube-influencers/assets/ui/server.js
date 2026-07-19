@@ -286,6 +286,27 @@ function scoredFailureSummary(candidate) {
   return messages.length ? messages.join(' / ') : null;
 }
 
+const SCORE_COMPONENT_LABELS = {
+  product_fit: '상품 적합성',
+  audience_fit: '시청자 적합성',
+  engagement: '참여도',
+  reach: '도달력',
+  advertising_experience: '광고 경험',
+  activity: '활동성'
+};
+
+function scoredScoreLabel(candidate) {
+  const supplied = String(candidate.score_label || '').trim();
+  const statusOnlyLabel = /^(PASS|FAIL|UNVERIFIED|NEAR(?: MATCH)?)(?:\s+\d+위)?$/i.test(supplied);
+  if (supplied && supplied !== '공개 근거 부족' && !statusOnlyLabel) return supplied;
+  const missing = Array.isArray(candidate.score_components_missing)
+    ? candidate.score_components_missing.map(component => SCORE_COMPONENT_LABELS[component] || component).filter(Boolean)
+    : [];
+  return missing.length
+    ? `미산정 · ${missing.join('·')} 점수 없음`
+    : '미산정 · 일부 정성 점수 없음';
+}
+
 function advertisingExperienceLabel(status, sponsoredVerified) {
   const normalized = String(status || '').trim().toUpperCase();
   if (normalized === 'VERIFIED_PAID') return '유료광고 확인';
@@ -338,7 +359,7 @@ function scoredCandidateToUi(candidate, index) {
     advertising_experience: advertisingExperience,
     evidence_completeness: evidenceCompleteness,
     score: candidate.weighted_recommendation_score == null ? (candidate.score == null ? null : candidate.score) : candidate.weighted_recommendation_score,
-    score_label: candidate.score_label || (candidate.weighted_recommendation_score == null ? '공개 근거 부족' : null),
+    score_label: candidate.weighted_recommendation_score == null ? scoredScoreLabel(candidate) : (candidate.score_label || null),
     checked_at: candidate.checked_at || '',
     fit_summary: candidate.fit_summary || candidate.product_relevance_evidence || '',
     recommendation_reason: candidate.recommendation_reason || '',
