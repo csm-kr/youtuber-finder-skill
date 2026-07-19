@@ -43,7 +43,7 @@ macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 - 첫 실행 전에 Browser Harness 사용자 계정 설치와 Chrome 연결 검사가 진행된다고 사용자에게 알린다. Windows 런처는 공식 uv PowerShell 설치 스크립트, macOS 런처는 공식 `curl -LsSf https://astral.sh/uv/install.sh | sh` 흐름을 사용한다. 두 환경 모두 최신 `browser-harness` CLI와 Codex 스킬을 등록한 뒤 데몬 엔드포인트까지 확인한다.
 - Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용하도록 안내한 뒤 UI를 다시 실행한다. CAPTCHA·로그인과 마찬가지로 이 사용자 권한 단계를 우회하지 않는다.
 - UI의 조건 확인과 예시 생성은 별도 `read-only` Codex 실행이다. 조사 확정 후에만 네트워크가 허용된 조사 실행을 시작한다.
-- 조사 단계는 실제 JSONL 이벤트가 관찰된 항목만 완료 처리한다. `candidates.json → scored-candidates.json → influencer-report.html` 생성 순서 감사 결과도 표시한다.
+- 조사 단계는 실제 JSONL 실행 이벤트와 산출물로 판정한다. 검색·검증·계산·보고서 검수 명령은 실행 중과 완료를 구분하고, `candidates.json → scored-candidates.json → influencer-report.html`이 유효하게 생성된 뒤에만 해당 단계를 완료 처리한다.
 - 첫 실행은 최대 5명을 반환한다. `5명 더 탐색하기`는 기존 채널명·URL을 제외하고 전체 조사 파이프라인을 순차 재실행하여 새 후보를 누적한다.
 - UI 실행 요청만 받았으면 채팅에서 별도 유튜버 조사를 동시에 시작하지 않는다.
 

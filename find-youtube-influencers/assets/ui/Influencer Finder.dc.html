@@ -135,7 +135,7 @@ button,input,textarea{font-family:inherit;}
       <div style="display:flex;align-items:flex-start;gap:12px;padding:14px 18px;border-bottom:1px solid #eeeeee;">
         <span aria-hidden="true" style="width:22px;height:22px;border-radius:999px;background:{{st.iconBg}};color:{{st.iconFg}};display:grid;place-items:center;font-size:12px;font-weight:800;flex-shrink:0;">{{st.icon}}</span>
         <div>
-          <div style="font-size:14.5px;font-weight:700;">{{st.name}}</div>
+          <div style="display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:700;">{{st.name}}<span style="font-size:11px;font-weight:800;color:{{st.statusFg}};">{{st.statusLabel}}</span></div>
           <div style="font-size:13px;color:#606060;margin-top:2px;">{{st.detail}}</div>
         </div>
       </div>
@@ -995,16 +995,10 @@ class Component extends DCLogic {
 
   pipelineEvidenceForEvent(event,current){
     const type=event.type||'';
-    const hay=(type+' '+JSON.stringify(event.item||{})+' '+(event.text||'')).toLowerCase();
     const next=Object.assign({},current||{});
-    if (type==='server.started') next.connection=true;
-    if (type==='thread.started'||type==='turn.started') next.criteria=true;
-    if (type==='server.stage'&&event.phase) next[event.phase]=true;
-    if (/web_search|search_query|google\.com\/search|bing\.com\/search/.test(hay)) next.discovery=true;
-    if ((/browser-harness|browser_harness/.test(hay)&&/youtube\.com|youtu\.be/.test(hay))) next.verification=true;
-    if (/score_candidates\.py/.test(hay)) next.scoring=true;
-    if (/render_report\.py/.test(hay)) next.report=true;
-    if (type==='server.result') next.result=true;
+    if (type==='server.started') next.connection='completed';
+    if (type==='server.stage'&&event.phase) next[event.phase]=event.status||'completed';
+    if (type==='server.result') next.result='completed';
     return next;
   }
 
@@ -1282,13 +1276,16 @@ class Component extends DCLogic {
     const progressBase = S.run ? [
       {key:'connection',name:'Codex CLI 연결', detail:(S.codexVersion||'설치된 Codex CLI')+' · JSONL 스트림'},
       {key:'criteria',name:'확정 기준 전달', detail:S.run.confirmationMessage||'Codex가 구조화한 확정 조건을 사용합니다.'},
-      {key:'discovery',name:'후보 발견', detail:'공개 웹 검색으로 상품·리뷰·사용 상황·타깃 검색 축 확장'},
-      {key:'verification',name:'직접 검증', detail:'Browser Harness로 실제 YouTube 채널과 최근 영상 근거 확인'},
-      {key:'scoring',name:'계산·분류', detail:'score_candidates.py로 필수 게이트와 집계값 판정'},
-      {key:'report',name:'보고서 생성', detail:'render_report.py로 검증 링크가 포함된 HTML 생성'},
+      {key:'discovery',name:'공개 웹 후보 검색', detail:'검색 도구가 완료된 뒤에만 체크됩니다.'},
+      {key:'verification',name:'YouTube 직접 검증', detail:'Browser Harness의 YouTube 검증 명령이 성공한 뒤 체크됩니다.'},
+      {key:'candidates',name:'검증 후보 원장 저장', detail:'유효한 candidates.json 파일 생성을 확인합니다.'},
+      {key:'scoring',name:'계산·분류 결과 저장', detail:'유효한 scored-candidates.json 파일 생성을 확인합니다.'},
+      {key:'reporting',name:'HTML 보고서 생성', detail:'유효한 influencer-report.html 파일 생성을 확인합니다.'},
+      {key:'reportQa',name:'보고서 브라우저 검수', detail:'생성된 보고서를 Browser Harness로 실제 확인한 뒤 체크됩니다.'},
       {key:'result',name:'결과 정리', detail:(S.run.isExpansion?'기존 후보를 제외한 새 후보 최대 5명':'검증 후보 중 최대 5명')+'의 상세 데이터를 UI로 수신'} ] : [];
-    const progressSteps = progressBase.map(st=>{ const done=!!(S.progressEvidence&&S.progressEvidence[st.key]); return Object.assign({},st,{
-      icon:done?'✓':'·', iconBg:done?'#e6f4ea':'#f2f2f2', iconFg:done?'#137333':'#909090'}); });
+    const progressSteps = progressBase.map(st=>{ const status=(S.progressEvidence&&S.progressEvidence[st.key])||'pending'; const done=status==='completed', active=status==='active'; return Object.assign({},st,{
+      icon:done?'✓':(active?'…':'·'), iconBg:done?'#e6f4ea':(active?'#fff0cf':'#f2f2f2'), iconFg:done?'#137333':(active?'#8a4f00':'#909090'),
+      statusLabel:done?'완료':(active?'진행 중':'대기'), statusFg:done?'#137333':(active?'#8a4f00':'#909090')}); });
     const cliLines = S.run ? S.liveCliLines : [];
     const resultsDisabled = S.runStatus!=='completed' || !Array.isArray(S.dynamicCandidates);
     const canCancel = S.runStatus==='starting'||S.runStatus==='running';

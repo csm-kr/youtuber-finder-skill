@@ -43,8 +43,20 @@ const CODEX_NEEDS_SHELL = process.platform === 'win32' && /\.cmd$/i.test(CODEX_B
 const BROWSER_HARNESS_BIN = resolveBrowserHarnessBin();
 const BROWSER_HARNESS_NEEDS_SHELL = process.platform === 'win32' && /\.cmd$/i.test(BROWSER_HARNESS_BIN);
 const CODEX_SANDBOX = process.env.CODEX_UI_SANDBOX || 'workspace-write';
-const BROWSER_HARNESS_HOME = process.env.BH_HOME || process.env.BROWSER_HARNESS_HOME || (process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, 'browser-harness') : path.join(os.homedir(), '.config', 'browser-harness'));
+const DEFAULT_BROWSER_HARNESS_HOME = process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, 'browser-harness') : path.join(os.homedir(), '.config', 'browser-harness');
+const BROWSER_HARNESS_HOME = process.env.BH_HOME || process.env.BROWSER_HARNESS_HOME || DEFAULT_BROWSER_HARNESS_HOME;
 const BROWSER_HARNESS_RUNTIME_DIR = process.env.BH_RUNTIME_DIR || path.join(BROWSER_HARNESS_HOME, 'runtime');
+const BROWSER_HARNESS_RUN_ENV_KEYS = [
+  'BH_HOME',
+  'BROWSER_HARNESS_HOME',
+  'BH_RUNTIME_DIR',
+  'BH_RUNTIME_DIR_SHARED',
+  'BH_TMP_DIR',
+  'BH_AGENT_WORKSPACE',
+  'BU_NAME',
+  'BU_CDP_URL',
+  'BU_CDP_WS'
+];
 const MAX_BODY_BYTES = 32 * 1024;
 const runs = new Map();
 
@@ -123,15 +135,16 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     'Use $find-youtube-influencers and follow it faithfully.',
     'The user already confirmed the request below. Do not ask a follow-up question; apply the provided structured criteria.',
     'Use public web discovery and the official Browser Harness skill for direct YouTube verification.',
-    'The default Browser Harness daemon was health-checked immediately before this run. The server preconfigured the verified runtime endpoint for this operating system.',
-    'BH_HOME, BH_TMP_DIR, and BH_AGENT_WORKSPACE are isolated inside this run directory. BH_RUNTIME_DIR points to the verified default daemon endpoint.',
+    'The default Browser Harness daemon was health-checked immediately before this run. The server made its authenticated runtime endpoint available to this run.',
+    'BH_HOME, BH_RUNTIME_DIR, BH_TMP_DIR, and BH_AGENT_WORKSPACE are preconfigured. On macOS/Linux BH_RUNTIME_DIR keeps the original Unix-socket runtime; on Windows the TCP endpoint is copied into this writable run directory.',
     'Read the installed browser-harness skill completely, then invoke browser-harness with the preconfigured default daemon exactly as documented. Do not invoke the legacy browser-use command.',
     'Do not set or change BH_HOME, BROWSER_HARNESS_HOME, BH_RUNTIME_DIR, BH_RUNTIME_DIR_SHARED, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, BU_CDP_URL, or BU_CDP_WS. Do not start an isolated or remote daemon and do not substitute Computer Use.',
     'Do not mix longform and Shorts in one sample. If both are requested, evaluate them as separate cohorts.',
     'Do not relax required gates. Unknown public values must remain null. Use the skill scripts for scoring and HTML rendering.',
     'Each execution is capped at 5 candidates to reduce YouTube automation and bot-detection risk.',
-    'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) direct YouTube verification with Browser Use, (3) score_candidates.py, (4) render_report.py and Browser Use report QA, (5) final schema result.',
+    'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) direct YouTube verification with Browser Harness, (3) write candidates.json, (4) run score_candidates.py and write scored-candidates.json, (5) run render_report.py and write influencer-report.html, (6) visually QA that exact HTML with Browser Harness, (7) return the final schema result.',
     'Do not create scored-candidates.json before candidates.json, and do not create the HTML report before scored-candidates.json.',
+    'For UI stage auditing, include the literal filename influencer-report.html in the Browser Harness command that opens the generated report for visual QA.',
     `Write intermediate JSON and the self-contained HTML report only inside: ${runDir}`,
     'Return a final JSON object that exactly matches the supplied output schema. Candidate URLs and video URLs must be URLs you actually verified.',
     'Map NEAR MATCH to the schema status value NEAR. Use evidence_completeness values such as 완전, 부분, or 부족.',
@@ -147,40 +160,92 @@ function buildPrompt(query, criteria, runDir, options = {}) {
 }
 
 function observePipelineEvent(job, event) {
-  if (!job || !event || !job.pipelineStages) return;
+  if (!job || !event || !job.pipelineStageStatus) return;
   const type = String(event.type || '');
-  const hay = `${type} ${JSON.stringify(event.item || {})} ${event.text || ''}`.toLowerCase();
-  const found = [];
-  if (type === 'thread.started' || type === 'turn.started') found.push(['criteria', '확정된 조사 기준을 Codex 실행에 전달했습니다.']);
-  if (/web_search|search_query|검색 결과|google\.com\/search|bing\.com\/search/.test(hay)) found.push(['discovery', '공개 웹 후보 발견 이벤트를 확인했습니다.']);
-  if ((/browser-harness|browser_harness/.test(hay) && /youtube\.com|youtu\.be/.test(hay)) || /youtube 직접 검증|채널 페이지.*확인/.test(hay)) {
-    found.push(['verification', 'Browser Use의 YouTube 직접 검증 이벤트를 확인했습니다.']);
+  const item = event.item && typeof event.item === 'object' ? event.item : {};
+  const itemType = String(item.type || '');
+  const hay = `${itemType} ${JSON.stringify(item)}`.toLowerCase();
+  const itemCompleted = type === 'item.completed' &&
+    !['failed', 'cancelled'].includes(String(item.status || '').toLowerCase()) &&
+    (item.exit_code == null || Number(item.exit_code) === 0);
+  const itemStarted = type === 'item.started';
+
+  if (type === 'turn.started') {
+    markPipelineStage(job, 'criteria', '확정된 조사 기준이 실제 조사 실행에 전달되었습니다.');
   }
-  if (/score_candidates\.py/.test(hay)) found.push(['scoring', 'score_candidates.py 실행 이벤트를 확인했습니다.']);
-  if (/render_report\.py/.test(hay)) found.push(['report', 'render_report.py 실행 이벤트를 확인했습니다.']);
-  for (const [phase, message] of found) {
-    if (job.pipelineStages.has(phase)) continue;
-    job.pipelineStages.add(phase);
-    emit(job, { type: 'server.stage', source: 'server', phase, message });
+  if ((itemStarted || itemCompleted) && (itemType === 'web_search' || itemType === 'mcp_tool_call') && /web_search|search_query|google\.com\/search|bing\.com\/search/.test(hay)) {
+    markPipelineStage(job, 'discovery', '공개 웹에서 후보를 검색하고 있습니다.', 'active');
+  }
+  if ((itemStarted || itemCompleted) && itemType === 'command_execution' && /browser-harness|browser_harness/.test(hay) && /youtube\.com|youtu\.be/.test(hay)) {
+    markPipelineStage(job, 'verification', 'Browser Harness로 YouTube 채널·영상을 직접 검증하고 있습니다.', 'active');
+  }
+  if (itemStarted && itemType === 'command_execution' && /score_candidates\.py/.test(hay)) {
+    markPipelineStage(job, 'scoring', 'score_candidates.py 계산·분류를 실행하고 있습니다.', 'active');
+  }
+  if (itemStarted && itemType === 'command_execution' && /render_report\.py/.test(hay)) {
+    markPipelineStage(job, 'reporting', 'render_report.py로 HTML 보고서를 생성하고 있습니다.', 'active');
+  }
+  if (itemStarted && itemType === 'command_execution' && /browser-harness|browser_harness/.test(hay) && /influencer-report\.html/.test(hay)) {
+    markPipelineStage(job, 'reportQa', '생성된 HTML 보고서를 Browser Harness로 검수하고 있습니다.', 'active');
+  }
+
+  observePipelineArtifacts(job);
+
+  if (itemCompleted && itemType === 'command_execution' && /browser-harness|browser_harness/.test(hay) && /influencer-report\.html/.test(hay)) {
+    const pipeline = inspectPipelineArtifacts(job);
+    if (pipeline.artifacts.report.valid) {
+      markPipelineStage(job, 'reportQa', '생성된 HTML 보고서의 Browser Harness 시각 검수가 완료되었습니다.');
+    }
+  }
+}
+
+function markPipelineStage(job, phase, message, status = 'completed') {
+  const rank = { pending: 0, active: 1, completed: 2 };
+  const current = job.pipelineStageStatus.get(phase) || 'pending';
+  if (rank[status] <= rank[current]) return;
+  job.pipelineStageStatus.set(phase, status);
+  emit(job, { type: 'server.stage', source: 'server', phase, status, message });
+}
+
+function inspectPipelineArtifact(filePath, kind) {
+  if (!fs.existsSync(filePath)) return { exists: false, valid: false, modified_at: null, size: 0 };
+  try {
+    const stat = fs.statSync(filePath);
+    let valid = stat.isFile() && stat.size > 0;
+    if (valid && kind === 'json') JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (valid && kind === 'html') valid = /<html[\s>]/i.test(fs.readFileSync(filePath, 'utf8'));
+    return { exists: true, valid, modified_at: stat.mtime.toISOString(), size: stat.size };
+  } catch (_) {
+    return { exists: true, valid: false, modified_at: null, size: 0 };
+  }
+}
+
+function observePipelineArtifacts(job) {
+  const pipeline = inspectPipelineArtifacts(job);
+  if (pipeline.artifacts.candidates.valid) {
+    markPipelineStage(job, 'discovery', '공개 웹 후보 수집이 완료되었습니다.');
+    markPipelineStage(job, 'verification', 'YouTube 직접 검증 데이터가 후보 원장에 저장되었습니다.');
+    markPipelineStage(job, 'candidates', '검증 후보 원장 candidates.json 생성을 확인했습니다.');
+  }
+  if (pipeline.artifacts.scored.valid) {
+    markPipelineStage(job, 'scoring', '계산·분류 결과 scored-candidates.json 생성을 확인했습니다.');
+  }
+  if (pipeline.artifacts.report.valid) {
+    markPipelineStage(job, 'reporting', 'HTML 보고서 influencer-report.html 생성을 확인했습니다.');
   }
 }
 
 function inspectPipelineArtifacts(job) {
   const files = {
-    candidates: path.join(job.runDir, 'candidates.json'),
-    scored: path.join(job.runDir, 'scored-candidates.json'),
-    report: path.join(job.runDir, 'influencer-report.html')
+    candidates: { path: path.join(job.runDir, 'candidates.json'), kind: 'json' },
+    scored: { path: path.join(job.runDir, 'scored-candidates.json'), kind: 'json' },
+    report: { path: path.join(job.runDir, 'influencer-report.html'), kind: 'html' }
   };
   const artifacts = {};
-  for (const [name, filePath] of Object.entries(files)) {
-    if (!fs.existsSync(filePath)) {
-      artifacts[name] = { exists: false, modified_at: null };
-      continue;
-    }
-    const stat = fs.statSync(filePath);
-    artifacts[name] = { exists: true, modified_at: stat.mtime.toISOString() };
+  for (const [name, file] of Object.entries(files)) {
+    artifacts[name] = inspectPipelineArtifact(file.path, file.kind);
   }
-  const complete = Object.values(artifacts).every(item => item.exists);
+  const complete = Object.values(artifacts).every(item => item.valid);
   const ordered = complete &&
     new Date(artifacts.candidates.modified_at) <= new Date(artifacts.scored.modified_at) &&
     new Date(artifacts.scored.modified_at) <= new Date(artifacts.report.modified_at);
@@ -246,10 +311,16 @@ function parseJsonLines(job, chunk, streamName) {
   }
 }
 
-function prepareBrowserRuntime(browserRuntimeDir) {
-  const probe = spawnSync(BROWSER_HARNESS_BIN, [], {
+function withoutBrowserHarnessRunEnv(sourceEnv = process.env) {
+  const cleanEnv = Object.assign({}, sourceEnv);
+  for (const key of BROWSER_HARNESS_RUN_ENV_KEYS) delete cleanEnv[key];
+  return cleanEnv;
+}
+
+function runBrowserHarnessProbe(env) {
+  return spawnSync(BROWSER_HARNESS_BIN, [], {
     cwd: WORKSPACE,
-    env: Object.assign({}, process.env),
+    env,
     input: 'print(page_info())\n',
     encoding: 'utf8',
     timeout: 45000,
@@ -257,54 +328,116 @@ function prepareBrowserRuntime(browserRuntimeDir) {
     windowsHide: true,
     shell: BROWSER_HARNESS_NEEDS_SHELL
   });
+}
+
+function browserHarnessRuntimeDirs(useDefaultOnly = false) {
+  const defaultRuntimeDir = path.join(DEFAULT_BROWSER_HARNESS_HOME, 'runtime');
+  const candidates = useDefaultOnly ? [defaultRuntimeDir] : [BROWSER_HARNESS_RUNTIME_DIR, defaultRuntimeDir];
+  return [...new Set(candidates.map(candidate => path.resolve(candidate)))];
+}
+
+function browserHarnessEndpointNames() {
+  return process.platform === 'win32'
+    ? ['bu-default.port', 'bu.port']
+    : ['bu-default.sock', 'bu.sock', 'bu-default.port', 'bu.port'];
+}
+
+function findBrowserHarnessEndpoint(useDefaultOnly = false) {
+  for (const runtimeDir of browserHarnessRuntimeDirs(useDefaultOnly)) {
+    for (const endpointName of browserHarnessEndpointNames()) {
+      const endpointPath = path.join(runtimeDir, endpointName);
+      if (fs.existsSync(endpointPath)) {
+        return {
+          runtimeDir,
+          endpointPath,
+          endpointName,
+          kind: path.extname(endpointName).slice(1),
+          shared: endpointName.startsWith('bu-default.')
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function prepareBrowserRuntime(browserRuntimeDir) {
+  let probe = runBrowserHarnessProbe(Object.assign({}, process.env));
+  let useDefaultRuntime = false;
 
   if (probe.error || probe.status !== 0) {
-    const details = String((probe.stderr || probe.stdout || (probe.error && probe.error.message) || '')).trim().slice(0, 2500);
+    const firstProbe = probe;
+    probe = runBrowserHarnessProbe(withoutBrowserHarnessRunEnv());
+    if (probe.error || probe.status !== 0) {
+      const details = [firstProbe, probe]
+        .map(result => String((result.stderr || result.stdout || (result.error && result.error.message) || '')).trim())
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 2500);
+      const err = new Error([
+        'Browser Harness가 Chrome에 연결되지 않았습니다.',
+        '이전 실행 환경을 제거한 기본 로컬 데몬 재연결도 실패했습니다.',
+        'chrome://inspect/#remote-debugging에서 원격 디버깅을 허용한 뒤 UI를 다시 실행해 주세요.',
+        details
+      ].filter(Boolean).join('\n'));
+      err.statusCode = 503;
+      throw err;
+    }
+    useDefaultRuntime = true;
+  }
+
+  let sourceEndpoint = findBrowserHarnessEndpoint(useDefaultRuntime);
+  if (!sourceEndpoint) {
+    probe = runBrowserHarnessProbe(withoutBrowserHarnessRunEnv());
+    if (!probe.error && probe.status === 0) {
+      useDefaultRuntime = true;
+      sourceEndpoint = findBrowserHarnessEndpoint(true);
+    }
+  }
+
+  if (!sourceEndpoint) {
+    const checkedPaths = browserHarnessRuntimeDirs(useDefaultRuntime)
+      .flatMap(runtimeDir => browserHarnessEndpointNames().map(endpointName => path.join(runtimeDir, endpointName)));
+    const details = String((probe.stderr || probe.stdout || (probe.error && probe.error.message) || '')).trim().slice(0, 1500);
     const err = new Error([
-      'Browser Harness가 Chrome에 연결되지 않았습니다.',
-      'chrome://inspect/#remote-debugging에서 원격 디버깅을 허용한 뒤 UI를 다시 실행해 주세요.',
+      `Browser Harness 데몬 엔드포인트를 찾지 못했습니다: ${[...new Set(checkedPaths)].join(', ')}`,
+      '이전 실행 환경을 제거한 기본 로컬 데몬 재연결도 실패했습니다.',
       details
     ].filter(Boolean).join('\n'));
     err.statusCode = 503;
     throw err;
   }
 
-  const sourceRuntimeDir = BROWSER_HARNESS_RUNTIME_DIR;
-  const endpointName = process.platform === 'win32' ? 'bu-default.port' : 'bu-default.sock';
-  const endpointSource = path.join(sourceRuntimeDir, endpointName);
-  if (!fs.existsSync(endpointSource)) {
-    const err = new Error(`Browser Harness 데몬 엔드포인트가 없습니다: ${endpointSource}`);
-    err.statusCode = 503;
-    throw err;
-  }
-
-  if (process.platform === 'win32') {
+  if (sourceEndpoint.kind === 'sock') {
     try {
-      const endpoint = JSON.parse(fs.readFileSync(endpointSource, 'utf8'));
-      if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535 || typeof endpoint.token !== 'string' || !endpoint.token) {
-        throw new Error('port 또는 token이 올바르지 않습니다.');
-      }
+      if (!fs.statSync(sourceEndpoint.endpointPath).isSocket()) throw new Error('Unix 소켓이 아닙니다.');
     } catch (error) {
-      const err = new Error(`Browser Harness 데몬 엔드포인트가 손상되었습니다: ${error.message}`);
+      const err = new Error(`Browser Harness Unix 소켓 엔드포인트가 손상되었습니다: ${error.message}`);
       err.statusCode = 503;
       throw err;
     }
-
-    fs.copyFileSync(endpointSource, path.join(browserRuntimeDir, endpointName));
-    const pidSource = path.join(sourceRuntimeDir, 'bu-default.pid');
-    if (fs.existsSync(pidSource)) fs.copyFileSync(pidSource, path.join(browserRuntimeDir, 'bu-default.pid'));
-    return browserRuntimeDir;
+    return {
+      runtimeDir: sourceEndpoint.runtimeDir,
+      runtimeShared: sourceEndpoint.shared ? '1' : '0',
+      endpointKind: 'sock'
+    };
   }
 
   try {
-    if (!fs.statSync(endpointSource).isSocket()) throw new Error('Unix socket이 아닙니다.');
+    const endpoint = JSON.parse(fs.readFileSync(sourceEndpoint.endpointPath, 'utf8'));
+    if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535 || typeof endpoint.token !== 'string' || !endpoint.token) {
+      throw new Error('port 또는 token이 올바르지 않습니다.');
+    }
   } catch (error) {
     const err = new Error(`Browser Harness 데몬 엔드포인트가 손상되었습니다: ${error.message}`);
     err.statusCode = 503;
     throw err;
   }
 
-  return sourceRuntimeDir;
+  fs.copyFileSync(sourceEndpoint.endpointPath, path.join(browserRuntimeDir, 'bu-default.port'));
+  const sourceStem = sourceEndpoint.shared ? 'bu-default' : 'bu';
+  const pidSource = path.join(sourceEndpoint.runtimeDir, `${sourceStem}.pid`);
+  if (fs.existsSync(pidSource)) fs.copyFileSync(pidSource, path.join(browserRuntimeDir, 'bu-default.pid'));
+  return { runtimeDir: browserRuntimeDir, runtimeShared: '1', endpointKind: 'port' };
 }
 
 function startCodexRun(query, criteria, options = {}) {
@@ -327,7 +460,7 @@ function startCodexRun(query, criteria, options = {}) {
   fs.mkdirSync(browserRuntimeDir, { recursive: true });
   fs.mkdirSync(browserTmpDir, { recursive: true });
   fs.mkdirSync(browserWorkspaceDir, { recursive: true });
-  const preparedBrowserRuntimeDir = prepareBrowserRuntime(browserRuntimeDir);
+  const browserRuntime = prepareBrowserRuntime(browserRuntimeDir);
   const outputPath = path.join(runDir, 'final-result.json');
   const prompt = buildPrompt(query, criteria, runDir, options);
   const job = {
@@ -347,7 +480,7 @@ function startCodexRun(query, criteria, options = {}) {
     runDir,
     isExpansion: Boolean(options.isExpansion),
     batchNumber: Math.max(1, Number(options.batchNumber || 1)),
-    pipelineStages: new Set()
+    pipelineStageStatus: new Map()
   };
   runs.set(id, job);
 
@@ -371,13 +504,13 @@ function startCodexRun(query, criteria, options = {}) {
 
   const child = spawn(CODEX_BIN, args, {
     cwd: WORKSPACE,
-    env: Object.assign({}, process.env, {
+    env: Object.assign(withoutBrowserHarnessRunEnv(), {
       NO_COLOR: '1',
       BROWSER_HARNESS_BIN: BROWSER_HARNESS_BIN,
       BH_HOME: browserRunHome,
       BROWSER_HARNESS_HOME: browserRunHome,
-      BH_RUNTIME_DIR: preparedBrowserRuntimeDir,
-      BH_RUNTIME_DIR_SHARED: '1',
+      BH_RUNTIME_DIR: browserRuntime.runtimeDir,
+      BH_RUNTIME_DIR_SHARED: browserRuntime.runtimeShared,
       BH_TMP_DIR: browserTmpDir,
       BH_AGENT_WORKSPACE: browserWorkspaceDir
     }),
@@ -404,6 +537,7 @@ function startCodexRun(query, criteria, options = {}) {
     try {
       const raw = fs.readFileSync(outputPath, 'utf8').trim();
       job.result = JSON.parse(raw);
+      observePipelineArtifacts(job);
       const pipeline = inspectPipelineArtifacts(job);
       emit(job, { type: 'server.pipeline', source: 'server', pipeline });
       emit(job, { type: 'server.result', source: 'server', result: job.result });
