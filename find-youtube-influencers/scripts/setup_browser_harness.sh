@@ -162,9 +162,9 @@ else
   harness_home="${HOME}/.config/browser-harness"
 fi
 runtime_dir="${BH_RUNTIME_DIR:-${harness_home}/runtime}"
-endpoint_path="${runtime_dir}/bu-default.port"
+endpoint_path="${runtime_dir}/bu-default.sock"
 
-if ((!skip_connection_check)) && [[ ! -s "$endpoint_path" ]]; then
+if ((!skip_connection_check)) && [[ ! -S "$endpoint_path" ]]; then
   log "Browser Harness 데몬 엔드포인트가 생성되지 않았습니다: ${endpoint_path}"
   exit 1
 fi

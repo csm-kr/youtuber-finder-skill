@@ -123,8 +123,8 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     'Use $find-youtube-influencers and follow it faithfully.',
     'The user already confirmed the request below. Do not ask a follow-up question; apply the provided structured criteria.',
     'Use public web discovery and the official Browser Harness skill for direct YouTube verification.',
-    'The default Browser Harness daemon was health-checked immediately before this run. The server copied its authenticated runtime endpoint into this writable run directory.',
-    'BH_HOME, BH_RUNTIME_DIR, BH_TMP_DIR, and BH_AGENT_WORKSPACE are all preconfigured inside this run directory while still pointing to the existing default daemon endpoint.',
+    'The default Browser Harness daemon was health-checked immediately before this run. The server preconfigured the verified runtime endpoint for this operating system.',
+    'BH_HOME, BH_TMP_DIR, and BH_AGENT_WORKSPACE are isolated inside this run directory. BH_RUNTIME_DIR points to the verified default daemon endpoint.',
     'Read the installed browser-harness skill completely, then invoke browser-harness with the preconfigured default daemon exactly as documented. Do not invoke the legacy browser-use command.',
     'Do not set or change BH_HOME, BROWSER_HARNESS_HOME, BH_RUNTIME_DIR, BH_RUNTIME_DIR_SHARED, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, BU_CDP_URL, or BU_CDP_WS. Do not start an isolated or remote daemon and do not substitute Computer Use.',
     'Do not mix longform and Shorts in one sample. If both are requested, evaluate them as separate cohorts.',
@@ -270,27 +270,41 @@ function prepareBrowserRuntime(browserRuntimeDir) {
   }
 
   const sourceRuntimeDir = BROWSER_HARNESS_RUNTIME_DIR;
-  const endpointSource = path.join(sourceRuntimeDir, 'bu-default.port');
+  const endpointName = process.platform === 'win32' ? 'bu-default.port' : 'bu-default.sock';
+  const endpointSource = path.join(sourceRuntimeDir, endpointName);
   if (!fs.existsSync(endpointSource)) {
     const err = new Error(`Browser Harness 데몬 엔드포인트가 없습니다: ${endpointSource}`);
     err.statusCode = 503;
     throw err;
   }
 
-  try {
-    const endpoint = JSON.parse(fs.readFileSync(endpointSource, 'utf8'));
-    if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535 || typeof endpoint.token !== 'string' || !endpoint.token) {
-      throw new Error('port 또는 token이 올바르지 않습니다.');
+  if (process.platform === 'win32') {
+    try {
+      const endpoint = JSON.parse(fs.readFileSync(endpointSource, 'utf8'));
+      if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535 || typeof endpoint.token !== 'string' || !endpoint.token) {
+        throw new Error('port 또는 token이 올바르지 않습니다.');
+      }
+    } catch (error) {
+      const err = new Error(`Browser Harness 데몬 엔드포인트가 손상되었습니다: ${error.message}`);
+      err.statusCode = 503;
+      throw err;
     }
+
+    fs.copyFileSync(endpointSource, path.join(browserRuntimeDir, endpointName));
+    const pidSource = path.join(sourceRuntimeDir, 'bu-default.pid');
+    if (fs.existsSync(pidSource)) fs.copyFileSync(pidSource, path.join(browserRuntimeDir, 'bu-default.pid'));
+    return browserRuntimeDir;
+  }
+
+  try {
+    if (!fs.statSync(endpointSource).isSocket()) throw new Error('Unix socket이 아닙니다.');
   } catch (error) {
     const err = new Error(`Browser Harness 데몬 엔드포인트가 손상되었습니다: ${error.message}`);
     err.statusCode = 503;
     throw err;
   }
 
-  fs.copyFileSync(endpointSource, path.join(browserRuntimeDir, 'bu-default.port'));
-  const pidSource = path.join(sourceRuntimeDir, 'bu-default.pid');
-  if (fs.existsSync(pidSource)) fs.copyFileSync(pidSource, path.join(browserRuntimeDir, 'bu-default.pid'));
+  return sourceRuntimeDir;
 }
 
 function startCodexRun(query, criteria, options = {}) {
@@ -313,7 +327,7 @@ function startCodexRun(query, criteria, options = {}) {
   fs.mkdirSync(browserRuntimeDir, { recursive: true });
   fs.mkdirSync(browserTmpDir, { recursive: true });
   fs.mkdirSync(browserWorkspaceDir, { recursive: true });
-  prepareBrowserRuntime(browserRuntimeDir);
+  const preparedBrowserRuntimeDir = prepareBrowserRuntime(browserRuntimeDir);
   const outputPath = path.join(runDir, 'final-result.json');
   const prompt = buildPrompt(query, criteria, runDir, options);
   const job = {
@@ -362,7 +376,7 @@ function startCodexRun(query, criteria, options = {}) {
       BROWSER_HARNESS_BIN: BROWSER_HARNESS_BIN,
       BH_HOME: browserRunHome,
       BROWSER_HARNESS_HOME: browserRunHome,
-      BH_RUNTIME_DIR: browserRuntimeDir,
+      BH_RUNTIME_DIR: preparedBrowserRuntimeDir,
       BH_RUNTIME_DIR_SHARED: '1',
       BH_TMP_DIR: browserTmpDir,
       BH_AGENT_WORKSPACE: browserWorkspaceDir
@@ -646,6 +660,14 @@ const browserHarnessVersionProbe = spawnSync(BROWSER_HARNESS_BIN, ['--version'],
   shell: BROWSER_HARNESS_NEEDS_SHELL
 });
 const browserHarnessVersion = String(browserHarnessVersionProbe.stdout || browserHarnessVersionProbe.stderr || '').trim();
+const browserHarnessEndpointName = process.platform === 'win32' ? 'bu-default.port' : 'bu-default.sock';
+const browserHarnessEndpointPath = path.join(BROWSER_HARNESS_RUNTIME_DIR, browserHarnessEndpointName);
+
+function browserHarnessEndpointReady() {
+  if (!fs.existsSync(browserHarnessEndpointPath)) return false;
+  if (process.platform === 'win32') return true;
+  try { return fs.statSync(browserHarnessEndpointPath).isSocket(); } catch (_) { return false; }
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
@@ -653,7 +675,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, {
       ok: versionProbe.status === 0 && browserHarnessVersionProbe.status === 0,
       codex_version: codexVersion || null,
-      browser_harness_ready: browserHarnessVersionProbe.status === 0,
+      browser_harness_ready: browserHarnessVersionProbe.status === 0 && browserHarnessEndpointReady(),
       browser_harness_version: browserHarnessVersion || null,
       workspace: WORKSPACE,
       requested_workspace: REQUESTED_WORKSPACE,
