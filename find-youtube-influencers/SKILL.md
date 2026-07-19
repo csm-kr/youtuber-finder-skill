@@ -44,10 +44,10 @@ macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 - 확정 조사를 시작할 때 UI 서버가 실행별 전용 로컬 headless Chrome과 격리된 Browser Harness 데몬을 시작하고 연결을 검사한다. 이 브라우저는 창을 표시하지 않아 사용 중인 앱의 포커스를 가져가지 않으며, 완료·취소·서버 종료 시 함께 정리한다. 사용자의 일반 Chrome이나 기본 프로필에는 연결하지 않는다.
 - UI의 조건 확인과 예시 생성은 별도 `read-only` Codex 실행이다. 조사 확정 후에만 네트워크가 허용된 조사 실행을 시작한다.
 - 조사 단계는 실제 JSONL 실행 이벤트와 산출물로 판정한다. 검색·검증·계산·보고서 검수 명령은 실행 중과 완료를 구분하고, `candidates.json → scored-candidates.json → influencer-report.html`이 유효하게 생성된 뒤에만 해당 단계를 완료 처리한다.
-- 확정 조사를 시작할 때 스킬 실행 루트의 `projects/<프로젝트 ID>/` 폴더 하나를 만든다. `project.json`, `candidates.json`, `scored-candidates.json`, `influencer-report.html`, `final-result.json`을 하위 배치 폴더 없이 이 폴더에 누적하고 UI 상단에 실제 경로를 표시한다.
+- 확정 조사를 시작할 때 스킬 실행 루트의 `projects/<프로젝트 ID>/` 폴더 하나를 만든다. `project.json`, `candidates.json`, `scored-candidates.json`, `influencer-report.html`, `final-result.json`을 하위 배치 폴더 없이 이 폴더에 누적하고 UI 상단에 실제 경로와 브라우저·Finder·탐색기 열기 동작을 표시한다.
 - 한 조사 묶음은 최대 5명을 반환한다. PASS가 `result_count`(최대 5)에 못 미치면 같은 프로젝트 폴더의 기존 후보를 읽고 채널 URL·이름 중복을 제외한 다음 묶음을 자동 실행한다. 새 고유 후보가 두 번 연속 없거나 안전 한도에 도달하면 부족 수와 이유를 표시하고 멈춘다.
 - `새 후보 더 탐색하기`도 선택한 프로젝트 폴더를 재사용한다. 이전 후보를 다시 조사하거나 재정렬해 새 결과처럼 내보내지 않고, 누적 원장·점수·HTML 보고서를 갱신한다.
-- 왼쪽 프로젝트 목록에서 무엇을 조사했는지 확인하고 저장된 결과를 다시 열 수 있다. 완료 시 외부 HTML로 강제 이동하지 않고 UI 결과 화면을 표시하며, HTML은 사용자가 `HTML 보고서 보기`를 눌렀을 때만 연다.
+- 왼쪽 프로젝트 목록에서 무엇을 조사했는지 확인하고 저장된 결과를 다시 열 수 있다. 완료 시 외부 HTML로 강제 이동하지 않고 UI 결과 화면을 표시하며, HTML은 사용자가 `브라우저에서 열기`를 눌렀을 때만 연다.
 - UI 실행 요청만 받았으면 채팅에서 별도 유튜버 조사를 동시에 시작하지 않는다.
 
 ## 1. 조건을 구조화한다

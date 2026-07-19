@@ -178,6 +178,28 @@ function projectReportUrl(projectId) {
   return `/api/projects/${encodeURIComponent(projectId)}/report`;
 }
 
+function projectFolderLauncher() {
+  if (process.platform === 'darwin') return { command: 'open', args: [], label: 'Finder' };
+  if (process.platform === 'win32') return { command: 'explorer.exe', args: [], label: '탐색기' };
+  return { command: 'xdg-open', args: [], label: '파일 관리자' };
+}
+
+function openProjectFolder(projectDir) {
+  const launcher = projectFolderLauncher();
+  const result = spawnSync(launcher.command, [...launcher.args, projectDir], {
+    cwd: projectDir,
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+    shell: false
+  });
+  if (result.error) throw new Error(`${launcher.label}를 열지 못했습니다: ${result.error.message}`);
+  if (typeof result.status === 'number' && result.status !== 0) {
+    throw new Error(`${launcher.label}를 열지 못했습니다.`);
+  }
+  return launcher.label;
+}
+
 function projectTitle(query, criteria) {
   const title = String(criteria.product || criteria.category || '').trim();
   if (title) return title.slice(0, 80);
@@ -1122,13 +1144,19 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { projects: listProjects(), projectsPath: PROJECTS_DIR });
   }
 
-  const projectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(report))?$/);
-  if (projectMatch && req.method === 'GET') {
+  const projectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(report|open-folder))?$/);
+  if (projectMatch) {
     try {
       const projectId = decodeURIComponent(projectMatch[1]);
       const { projectDir } = loadProject(projectId);
-      if (projectMatch[2] === 'report') return serveFile(res, path.join(projectDir, 'influencer-report.html'));
-      return json(res, 200, projectPayload(projectId));
+      const projectAction = projectMatch[2] || null;
+      if (!projectAction && req.method === 'GET') return json(res, 200, projectPayload(projectId));
+      if (projectAction === 'report' && req.method === 'GET') return serveFile(res, path.join(projectDir, 'influencer-report.html'));
+      if (projectAction === 'open-folder' && req.method === 'POST') {
+        const opener = openProjectFolder(projectDir);
+        return json(res, 200, { ok: true, opener, projectPath: projectDir });
+      }
+      return json(res, 405, { error: '지원하지 않는 프로젝트 작업입니다.' });
     } catch (error) {
       return json(res, error.statusCode || 400, { error: error.message });
     }

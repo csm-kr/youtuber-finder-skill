@@ -58,7 +58,9 @@ button,input,textarea{font-family:inherit;}
     <span style="font-size:11px;font-weight:900;color:#137333;letter-spacing:0.06em;">현재 프로젝트</span>
     <code style="font-size:11.5px;color:#4d4d4d;overflow-wrap:anywhere;">{{activeProjectPath}}</code>
     <span style="margin-left:auto;font-size:12px;font-weight:800;color:#137333;">PASS {{activePassCount}}/{{activeTargetCount}}</span>
-    <sc-if value="{{reportAvailable}}" hint-placeholder-val="{{ false }}"><a href="{{reportUrl}}" target="_blank" rel="noopener" style="font-size:12px;font-weight:800;">HTML 보고서 보기</a></sc-if>
+    <button type="button" onClick="{{openReportInBrowser}}" disabled="{{browserOpenDisabled}}" title="{{browserOpenTitle}}" style="border:1px solid {{browserOpenBorder}};border-radius:9px;background:{{browserOpenBg}};color:{{browserOpenFg}};padding:7px 10px;font-size:12px;font-weight:800;cursor:{{browserOpenCursor}};">브라우저에서 열기</button>
+    <button type="button" onClick="{{openProjectFolder}}" disabled="{{projectFolderDisabled}}" style="border:1px solid #c7dbf7;border-radius:9px;background:#e8f0fe;color:#065fd4;padding:7px 10px;font-size:12px;font-weight:800;cursor:{{projectFolderCursor}};">{{projectFolderLabel}}</button>
+    <sc-if value="{{hasProjectActionError}}" hint-placeholder-val="{{ false }}"><span role="alert" style="flex-basis:100%;font-size:11.5px;color:#9b2c2c;">{{projectActionError}}</span></sc-if>
   </div>
 </sc-if>
 
@@ -457,7 +459,7 @@ class Component extends DCLogic {
     sel:null, tab:'요약', review:null, criteriaConfirmed:false, criteriaExpanded:false, progressEvidence:{},pipelineAudit:null,lastAddedCount:0,
     liveCliLines:[], runStatus:'idle', runError:null, dynamicCandidates:null, reportPath:null,
     resultSummary:'', checkedAt:null, serverStatus:'checking', codexVersion:null,
-    projects:[],projectsPath:'find-youtube-influencers/projects',projectsStatus:'loading',projectError:null,autoStopReason:null,
+    projects:[],projectsPath:'find-youtube-influencers/projects',projectsStatus:'loading',projectError:null,projectActionBusy:false,autoStopReason:null,
     exampleRunId:null, exampleStatus:'idle', exampleCliLines:[], exampleError:null, exampleNote:null,
     criteriaRunId:null, criteriaStatus:'idle', criteriaCliLines:[], criteriaError:null, autoReviewAfterExample:false,
     w:(typeof window!=='undefined'?window.innerWidth:1280), announce:'' };
@@ -509,6 +511,20 @@ class Component extends DCLogic {
       this._eventSource=null;
     }
   }
+
+  openProjectFolder = async () => {
+    const projectId=this.state.run&&this.state.run.projectId;
+    if(!projectId||this.state.projectActionBusy) return;
+    this.setState({projectActionBusy:true,projectError:null});
+    try {
+      const res=await fetch('/api/projects/'+encodeURIComponent(projectId)+'/open-folder',{method:'POST'});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data.error||'프로젝트 폴더를 열지 못했습니다.');
+      this.setState({projectActionBusy:false,projectError:null,announce:(data.opener||'파일 관리자')+'에서 현재 프로젝트를 열었습니다.'});
+    } catch(error) {
+      this.setState({projectActionBusy:false,projectError:error.message,announce:error.message});
+    }
+  };
 
   openProject = async (projectId) => {
     if(!projectId) return;
@@ -1477,6 +1493,9 @@ class Component extends DCLogic {
         shadow:current?'0 8px 22px rgba(15,81,50,0.10)':'none',statusLabel:running?'조사 중':(pass>=target?'완료':'저장됨'),statusFg:running?'#8a4f00':'#137333'};
     });
     const reportUrl=(S.run&&S.run.reportUrl)||S.reportPath||'';
+    const canOpenReport=!!(S.run&&S.run.reportAvailable&&reportUrl);
+    const projectFolderLabel=(typeof navigator!=='undefined'&&/Mac/i.test(navigator.platform||''))?'Finder에서 열기':
+      ((typeof navigator!=='undefined'&&/Win/i.test(navigator.platform||''))?'탐색기에서 열기':'폴더에서 열기');
 
     return {
       announce:S.announce,
@@ -1485,7 +1504,12 @@ class Component extends DCLogic {
       serverBadge, serverBadgeBg, serverBadgeFg, serverDot,
       projectRows,noProjects:projectRows.length===0,newResearch:this.newResearch,projectsPath:S.projectsPath||'find-youtube-influencers/projects',
       hasActiveProject:!!(S.run&&S.run.projectId),activeProjectPath:(S.run&&S.run.projectPath)||'',activePassCount:counts.PASS,activeTargetCount,
-      reportAvailable:!!(S.run&&S.run.reportAvailable&&reportUrl),reportUrl,
+      reportAvailable:canOpenReport,reportUrl,
+      openReportInBrowser:()=>{ if(canOpenReport) window.open(reportUrl,'_blank','noopener'); },
+      browserOpenDisabled:!canOpenReport,browserOpenTitle:canOpenReport?'생성된 HTML 보고서를 새 탭에서 엽니다.':'HTML 보고서가 생성되면 열 수 있습니다.',
+      browserOpenBorder:canOpenReport?'#c7dbf7':'#d9d9d9',browserOpenBg:canOpenReport?'#ffffff':'#f2f2f2',browserOpenFg:canOpenReport?'#065fd4':'#909090',browserOpenCursor:canOpenReport?'pointer':'not-allowed',
+      openProjectFolder:this.openProjectFolder,projectFolderLabel,projectFolderDisabled:S.projectActionBusy,projectFolderCursor:S.projectActionBusy?'wait':'pointer',
+      hasProjectActionError:!!S.projectError,projectActionError:S.projectError||'',
       // composer
       inputRef:this.inputRef, inputValue:S.input, examples, generateExample:this.generateExample,
       exampleDisabled, exampleButtonLabel:exampleBusy?'Codex가 다른 예 만드는 중…':(!serverReady?'로컬 Codex 연결 필요':'다른 예 만들기 · Codex'),
