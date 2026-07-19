@@ -68,7 +68,6 @@ button,input,textarea{font-family:inherit;}
   <p style="margin:0 0 24px;color:#606060;font-size:15px;line-height:1.6;">찾고 싶은 유튜버와 조건을 자연어 문장으로 적어 주세요. 조건을 생략하면 아래 기본값이 적용됩니다.</p>
   <div style="background:#ffffff;border:1.5px solid {{composerBorder}};box-shadow:{{composerShadow}};border-radius:18px;padding:8px;">
     <textarea ref="{{inputRef}}" value="{{inputValue}}" onChange="{{onInput}}" onKeyDown="{{onQueryKey}}" onFocus="{{onFocusIn}}" onBlur="{{onFocusOut}}" rows="5" aria-label="조사 요청 자연어 입력" placeholder="예: 홍삼 스틱을 협찬할 한국 유튜버 5명을 찾아줘. 구독자는 1만~10만 명, 최근 일반 영상 3개의 평균 조회수는 5천 이상, 댓글 합계는 100개 이상이어야 해." style="display:block;width:100%;min-height:{{composerMinH}}px;border:none;outline:none;background:transparent;resize:vertical;font-size:15px;line-height:1.75;padding:12px 14px;color:#0f0f0f;"></textarea>
-    <div style="display:flex;justify-content:flex-end;padding:0 10px 6px;"><span style="font-size:12px;color:#909090;">⌘/Ctrl + Enter로 바로 검색</span></div>
   </div>
 
   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;">
@@ -504,8 +503,16 @@ class Component extends DCLogic {
     }
   };
 
+  disconnectRunStream(){
+    if(this._eventSource) {
+      this._eventSource.close();
+      this._eventSource=null;
+    }
+  }
+
   openProject = async (projectId) => {
     if(!projectId) return;
+    this.disconnectRunStream();
     try {
       const res=await fetch('/api/projects/'+encodeURIComponent(projectId),{cache:'no-store'});
       const data=await res.json();
@@ -513,19 +520,41 @@ class Component extends DCLogic {
       const project=data.project||{};
       const result=data.result||{};
       const candidates=(Array.isArray(result.candidates)?result.candidates:[]).map((c,i)=>this.normalizeCandidate(c,i,1));
-      const batchNumber=Math.max(1,Array.isArray(project.executions)?project.executions.length:1);
-      const run={runId:null,projectId:project.project_id,projectPath:project.project_path,reportUrl:project.report_url,
+      const executions=Array.isArray(project.executions)?project.executions:[];
+      const activeExecution=[...executions].reverse().find(execution=>execution&&execution.status==='running'&&execution.run_id);
+      let activeRun=null;
+      if(activeExecution) {
+        try {
+          const runRes=await fetch('/api/runs/'+encodeURIComponent(activeExecution.run_id),{cache:'no-store'});
+          if(runRes.ok) {
+            const runData=await runRes.json();
+            if(runData&&['starting','running'].includes(runData.status)) activeRun=runData;
+          }
+        } catch (_) {}
+      }
+      const batchNumber=Math.max(1,Number((activeExecution&&activeExecution.batch_number)||executions.length||1));
+      const run={runId:activeRun?activeRun.runId:null,projectId:project.project_id,projectPath:project.project_path,reportUrl:project.report_url,
         reportAvailable:Boolean(project.report_available),criteria:project.criteria||{},tokens:this.criteriaTokens(project.criteria||{}),rawQuery:project.query||'',
-        confirmationMessage:'저장된 프로젝트 결과를 불러왔습니다.',isExpansion:batchNumber>1,batchNumber,noProgressStreak:0,autoExpansion:false};
+        confirmationMessage:activeRun?'진행 중인 프로젝트의 실행 화면으로 돌아왔습니다.':'저장된 프로젝트 결과를 불러왔습니다.',
+        isExpansion:batchNumber>1,batchNumber,targetPassCount:Math.min(5,Math.max(1,Number(project.target_pass_count||(project.criteria&&project.criteria.result_count)||5))),
+        noProgressStreak:0,autoExpansion:false};
+      if(activeRun) {
+        this.setState({run,screen:'progress',mode:'explore',dynamicCandidates:candidates,reportPath:project.report_url||result.report_path||null,
+          resultSummary:result.summary||'',checkedAt:result.checked_at||null,runStatus:activeRun.status,runError:null,statusFilter:null,sel:null,
+          progressEvidence:{},pipelineAudit:null,liveCliLines:[],autoStopReason:null,input:project.query||this.state.input,projectError:null,
+          announce:project.title+' 진행 중 조사로 돌아왔습니다.'},()=>this.openRunStream(activeRun.runId,'/api/runs/'+encodeURIComponent(activeRun.runId)+'/events'));
+        return;
+      }
       this.setState({run,screen:'results',mode:'explore',dynamicCandidates:candidates,reportPath:project.report_url||result.report_path||null,
         resultSummary:result.summary||'',checkedAt:result.checked_at||null,runStatus:'completed',runError:null,statusFilter:null,sel:null,
-        autoStopReason:null,input:project.query||this.state.input,announce:project.title+' 프로젝트를 열었습니다.'});
+        autoStopReason:null,input:project.query||this.state.input,projectError:null,announce:project.title+' 프로젝트를 열었습니다.'});
     } catch(error) {
       this.setState({projectError:error.message,announce:'프로젝트를 열지 못했습니다: '+error.message});
     }
   };
 
   newResearch = () => {
+    this.disconnectRunStream();
     this.setState({screen:'compose',mode:'explore',run:null,dynamicCandidates:null,reportPath:null,resultSummary:'',checkedAt:null,
       review:null,criteriaConfirmed:false,criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,runStatus:'idle',runError:null,
       statusFilter:null,sel:null,autoStopReason:null,announce:'새 조사를 입력해 주세요.'},()=>this.focusInput());
@@ -1158,7 +1187,7 @@ class Component extends DCLogic {
   };
 
   openRunStream(runId,eventsUrl){
-    if (this._eventSource) this._eventSource.close();
+    this.disconnectRunStream();
     const es=new EventSource(eventsUrl||('/api/runs/'+encodeURIComponent(runId)+'/events'));
     this._eventSource=es;
     es.onmessage=(message)=>{
