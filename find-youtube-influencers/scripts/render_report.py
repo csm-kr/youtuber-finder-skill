@@ -113,10 +113,13 @@ def video_rows(candidate: dict[str, Any]) -> str:
         if not isinstance(video, dict):
             continue
         sponsored = video.get("sponsored")
-        if sponsored is True:
+        ad_status = str(video.get("advertising_experience_status") or "")
+        if sponsored is True or ad_status.startswith("VERIFIED_"):
             ad_label = "광고 확인"
-        elif sponsored is False:
-            ad_label = "표시 없음"
+        elif sponsored is False or ad_status == "NO_PUBLIC_EVIDENCE":
+            ad_label = "근거없음"
+        elif ad_status == "LIKELY_COMMERCIAL":
+            ad_label = "수동 검토"
         else:
             ad_label = "확인 불가"
         rows.append(
@@ -143,12 +146,21 @@ def candidate_card(candidate: dict[str, Any], rank: int | None = None) -> str:
     status = str(candidate.get("status") or "UNVERIFIED")
     title = candidate.get("channel_name") or "채널명 확인 불가"
     rank_html = f'<span class="rank">{rank}</span>' if rank is not None else ""
+    ad_evidence = candidate.get("advertising_experience_evidence") or candidate.get("sponsorship_evidence")
+    if not ad_evidence:
+        ad_status = str(candidate.get("advertising_experience_status") or "")
+        if ad_status == "NO_PUBLIC_EVIDENCE" or candidate.get("sponsored_content_verified") is False:
+            ad_evidence = "근거없음"
+        elif ad_status == "LIKELY_COMMERCIAL":
+            ad_evidence = "수동 검토 필요"
+        elif ad_status == "UNVERIFIED" or candidate.get("sponsored_content_verified") is None:
+            ad_evidence = "확인불가"
     narrative_items = [
         ("추천 이유", candidate.get("recommendation_reason")),
         ("예상 시청자", candidate.get("audience_summary")),
         ("상품 소개 방식", candidate.get("existing_product_style")),
         ("콘텐츠 제안", candidate.get("content_idea")),
-        ("광고 경험", candidate.get("advertising_experience_evidence") or candidate.get("sponsorship_evidence")),
+        ("광고 경험", ad_evidence),
         ("주의점", candidate.get("cautions")),
     ]
     narrative = "".join(

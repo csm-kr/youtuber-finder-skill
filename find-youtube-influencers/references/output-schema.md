@@ -101,12 +101,28 @@
       "comments_displayed": "",
       "comments_approximate": false,
       "sponsored": null,
+      "advertising_experience_status": "UNVERIFIED",
+      "advertising_verification": {
+        "title": "NOT_CHECKED",
+        "youtube_paid_promotion": "NOT_CHECKED",
+        "expanded_description": "NOT_CHECKED",
+        "captions_or_video": "NOT_CHECKED"
+      },
+      "advertising_evidence": [],
       "sponsorship_evidence": "",
       "eligible": true,
       "exclusion_reason": ""
     }
   ],
   "sponsored_content_verified": null,
+  "advertising_experience_status": "UNVERIFIED",
+  "advertising_verification": {
+    "checked_video_count": 0,
+    "all_required_steps_completed": false,
+    "blocked_steps": [],
+    "notes": ""
+  },
+  "advertising_evidence": [],
   "sponsorship_evidence": "",
   "product_relevance_evidence": "",
   "audience_evidence": "",
@@ -121,6 +137,30 @@
   "authenticity": null,
   "status": "UNVERIFIED",
   "failure_reasons": [],
+  "checked_at": "YYYY-MM-DD"
+}
+```
+
+광고 검증 필드는 다음 규칙을 따른다.
+
+- 영상별 `advertising_verification`의 각 단계는 `FOUND`, `NOT_FOUND`, `UNAVAILABLE`, `NOT_CHECKED` 중 하나다.
+- `advertising_evidence` 항목은 `video_title`, `video_url`, `source`(`title`, `youtube_paid_promotion`, `expanded_description`, `captions`, `video_overlay`), `exact_text`, `relationship_type`(`PAID`, `IN_KIND`, `AFFILIATE`, `UNSPECIFIED`, `OTHER`), `timestamp_seconds`, `checked_at`을 기록한다. 확인할 수 없는 값은 `null`로 두며 만들지 않는다.
+- `advertising_experience_status`는 `VERIFIED_PAID`, `VERIFIED_IN_KIND`, `VERIFIED_COMMERCIAL`, `LIKELY_COMMERCIAL`, `NO_PUBLIC_EVIDENCE`, `UNVERIFIED` 중 하나다. `VERIFIED_COMMERCIAL`은 YouTube 유료 프로모션 표시처럼 상업 관계는 검증됐지만 대가 유형을 특정할 수 없는 경우다.
+- `VERIFIED_PAID`, `VERIFIED_IN_KIND`, `VERIFIED_COMMERCIAL`은 `sponsored_content_verified: true`로 매핑한다. `NO_PUBLIC_EVIDENCE`는 네 공개 단계를 모두 확인했을 때만 `sponsored_content_verified: false`와 `sponsorship_evidence: "근거없음"`으로 매핑한다.
+- 모호한 표지어만 있는 `LIKELY_COMMERCIAL`과 하나 이상의 단계가 막힌 `UNVERIFIED`는 `sponsored_content_verified: null`로 둔다. 후자는 `sponsorship_evidence`에 `확인불가: <이유>`를 기록한다.
+- 후보 집계의 `all_required_steps_completed`는 `NO_PUBLIC_EVIDENCE`를 주장하는 데 사용한 모든 영상에서 네 단계가 모두 `FOUND` 또는 `NOT_FOUND`이고 `UNAVAILABLE`·`NOT_CHECKED`가 없을 때만 `true`다. `blocked_steps`에는 접근하지 못한 단계와 이유를 함께 기록한다.
+- `근거없음`은 실제로 연 영상과 기록된 검증 범위에서 공개 표기를 찾지 못했다는 의미다. 광고 경험이 전혀 없다고 단정하지 않는다.
+
+`advertising_evidence` 예시:
+
+```json
+{
+  "video_title": "영상 제목",
+  "video_url": "https://www.youtube.com/watch?v=...",
+  "source": "video_overlay",
+  "exact_text": "유료광고 포함",
+  "relationship_type": "PAID",
+  "timestamp_seconds": 3,
   "checked_at": "YYYY-MM-DD"
 }
 ```
@@ -238,7 +278,7 @@ HTML에는 다음 블록이 있어야 한다.
 2. 조사 후보 수와 상태별 KPI
 3. PASS/NEAR MATCH/FAIL/UNVERIFIED 요약 표
 4. 후보별 구독자, 댓글 합계, 평균 조회수, 최근 영상 3개 링크
-5. 추천 이유, 예상 시청자, 기존 소개 방식, 콘텐츠 제안, 광고 경험, 주의점
+5. 추천 이유, 예상 시청자, 기존 소개 방식, 콘텐츠 제안, 광고 경험의 단계별 근거 또는 `근거없음`/`확인불가`, 주의점
 6. 상위 추천, 주요 탈락 원인, 다음 행동, 방법론·한계
 
 렌더링 뒤 Browser Use로 로컬 파일을 열어 다음을 확인한다.
