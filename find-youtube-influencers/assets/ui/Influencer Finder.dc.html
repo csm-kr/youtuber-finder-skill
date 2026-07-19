@@ -412,6 +412,13 @@ button,input,textarea{font-family:inherit;}
           </div>
         </sc-for>
       </div>
+      <section style="margin-top:24px;padding:16px 18px;border:1px solid #c7dbf7;border-radius:14px;background:#f5f9ff;">
+        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
+          <h3 style="font-size:13px;font-weight:800;color:#4d4d4d;letter-spacing:0.02em;margin:0;">광고 경험 상세</h3>
+          <span style="display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:#e8f0fe;color:#065fd4;font-size:11.5px;font-weight:800;">{{detAdSummary}}</span>
+        </div>
+        <p style="font-size:14px;line-height:1.75;color:#2f2f2f;margin:8px 0 0;">{{detAdDetail}}</p>
+      </section>
       <div style="display:flex;flex-direction:column;gap:18px;margin-top:24px;">
         <sc-for list="{{detNarratives}}" as="n" hint-placeholder-count="0">
           <section>
@@ -1054,6 +1061,28 @@ class Component extends DCLogic {
   // ---------- research (service adapter) ----------
   clip(s,n){ s=String(s==null?'':s).replace(/\s+/g,' ').trim(); return s.length>n?s.slice(0,n-1)+'…':s; }
 
+  compactAdExperience(value){
+    const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
+    if(!text) return '확인 불가';
+    if(/^VERIFIED_PAID\b/i.test(text)) return '유료광고 확인';
+    if(/^VERIFIED_IN_KIND\b/i.test(text)) return '제품 제공 확인';
+    if(/^VERIFIED_COMMERCIAL\b/i.test(text)) return '상업 관계 확인';
+    if(/^LIKELY_COMMERCIAL\b/i.test(text)||/수동 검토 필요/.test(text)) return '수동 검토 필요';
+    if(/^NO_PUBLIC_EVIDENCE\b/i.test(text)||/^(근거\s*없음|없음)$/.test(text)) return '근거없음';
+    if(/^UNVERIFIED\b/i.test(text)||/^(확인\s*불가|확인되지 않음)/.test(text)) return '확인불가';
+    if(/^(있음|유료광고|광고 확인)$/.test(text)) return '광고 확인';
+    return this.clip(text.split(/\s+[—–-]\s+/)[0],18);
+  }
+
+  advertisingDetail(experience,detail){
+    const explicit=String(detail==null?'':detail).replace(/\s+/g,' ').trim();
+    if(explicit) return explicit;
+    const source=String(experience==null?'':experience).replace(/\s+/g,' ').trim();
+    if(!source) return '공개된 광고 경험 상세 근거가 없습니다.';
+    const parts=source.split(/\s+[—–-]\s+/);
+    return (parts.length>1?parts.slice(1).join(' — '):source) || '공개된 광고 경험 상세 근거가 없습니다.';
+  }
+
   normalizeCandidate(c,index,batchNumber=1){
     const status = c.status==='NEAR MATCH'?'NEAR':(c.status||'UNVERIFIED');
     return {
@@ -1068,7 +1097,7 @@ class Component extends DCLogic {
       scoreLabel:c.score_label||'공개 근거 부족', checkedAt:c.checked_at||this.state.checkedAt||'확인 불가',
       fitSummary:c.fit_summary||'', recommendationReason:c.recommendation_reason||'',
       audienceSummary:c.audience_summary||'', productStyle:c.product_style||'',
-      contentIdea:c.content_idea||'', adDetail:c.advertising_detail||'', cautions:c.cautions||'',
+      contentIdea:c.content_idea||'', adDetail:this.advertisingDetail(c.advertising_experience,c.advertising_detail), cautions:c.cautions||'',
       fit:c.fit_summary||'', safety:c.cautions||'', summary:c.recommendation_reason||'', reason:c.reason||null,
       videos:(Array.isArray(c.videos)?c.videos:[]).map(v=>({
         t:v.title||'제목 확인 불가', d:v.published_at||null, v:v.views==null?null:v.views,
@@ -1452,7 +1481,7 @@ class Component extends DCLogic {
     const rows = shown.map(c=>{ const st=this.sty(c.status);
       return { rankName:(c.rank?c.rank+'위 · ':'')+c.name, sBg:st.bg, sFg:st.fg, sIcon:st.icon, sLabel:st.label,
         subs:this.fmt(c.subs), cTot:this.fmt(c.cTot), cAvg:this.fmt(c.cAvg), views:this.fmt(c.views), up:c.up||'확인 불가',
-        ad:c.ad==null?'확인 불가':c.ad, ev:c.ev, score:c.score==null?(c.scoreLabel||'공개 근거 부족'):String(c.score),
+        ad:this.compactAdExperience(c.ad), ev:c.ev, score:c.score==null?(c.scoreLabel||'공개 근거 부족'):String(c.score),
         open:()=>this.setState({sel:c.id}), keyOpen:(e)=>{if(e.key==='Enter'){this.setState({sel:c.id});}} }; });
 
     // ----- drawer -----
@@ -1469,7 +1498,6 @@ class Component extends DCLogic {
       {k:'예상 시청자',v:det.audienceSummary||'공개 근거 부족'},
       {k:'상품 소개 방식',v:det.productStyle||'공개 근거 부족'},
       {k:'콘텐츠 제안',v:det.contentIdea||'공개 근거 부족'},
-      {k:'광고 경험',v:det.adDetail||'공개 근거 부족'},
       {k:'주의점',v:det.cautions||det.safety||'공개 근거 부족'} ] : [];
     const detVideos = det ? det.videos.map(v=>({t:v.t,d:v.d,v:this.fmt(v.v),c:this.fmt(v.c),url:v.url||'',hasUrl:!!v.url,noUrl:!v.url,ad:v.adLabel||'확인 불가'})) : [];
 
@@ -1604,6 +1632,8 @@ class Component extends DCLogic {
       detName:det?det.name:'', detSBg:detSt.bg, detSFg:detSt.fg, detSIcon:detSt.icon, detSLabel:detSt.label,
       detUrl:det?det.url:'', detHasUrl:!!(det&&det.url), detNoUrl:!!(det&&!det.url),
       detFitSummary:det?(det.fitSummary||det.fit||det.summary||''): '',
+      detAdSummary:det?this.compactAdExperience(det.ad):'확인 불가',
+      detAdDetail:det?(det.adDetail||this.advertisingDetail(det.ad,'')):'공개된 광고 경험 상세 근거가 없습니다.',
       detStats, detNarratives, detVideos, detNoVideos:detVideos.length===0, detCheckedAt:det?(det.checkedAt||'확인 불가'):'',
       // report
       reportCols:isDesktop?'220px minmax(0,1fr)':'minmax(0,1fr)', reportPad:isDesktop?'30px 36px':'20px',
