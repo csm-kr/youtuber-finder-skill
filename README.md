@@ -10,14 +10,14 @@
 
 ## 사전 요구사항
 
-- Windows PowerShell
+- Windows PowerShell 또는 macOS `/bin/bash`
 - Node.js
 - 설치 및 로그인된 OpenAI Codex CLI
 - 최초 Browser Harness 설치를 위한 인터넷 연결
 
 ## 설치
 
-PowerShell에서 다음 명령을 실행합니다.
+Windows PowerShell에서는 다음 명령을 실행합니다.
 
 ```powershell
 $checkout = Join-Path $env:TEMP ("sm-search-youtube-skills-{0}" -f [Guid]::NewGuid().ToString('N'))
@@ -28,6 +28,17 @@ $skillRoot = Join-Path $skillsRoot 'find-youtube-influencers'
 New-Item -ItemType Directory -Force -Path $skillRoot | Out-Null
 Copy-Item -Path (Join-Path $checkout 'find-youtube-influencers\*') -Destination $skillRoot -Recurse -Force
 powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillRoot 'scripts\start_ui.ps1')
+```
+
+macOS 터미널에서는 다음 명령을 실행합니다.
+
+```bash
+checkout="$(mktemp -d "${TMPDIR:-/tmp}/sm-search-youtube-skills.XXXXXX")"
+git clone https://github.com/csm-kr/sm-search-youtube-skills.git "$checkout"
+skills_root="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skills_root/find-youtube-influencers"
+cp -R "$checkout/find-youtube-influencers/." "$skills_root/find-youtube-influencers/"
+/bin/bash "$skills_root/find-youtube-influencers/scripts/start_ui.sh"
 ```
 
 첫 실행에서 Browser Harness가 없으면 공식 설치 흐름으로 자동 준비합니다. Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용한 뒤 UI를 다시 실행합니다.

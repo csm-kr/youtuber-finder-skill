@@ -1,6 +1,6 @@
 ---
 name: find-youtube-influencers
-description: 공개 웹 검색과 공식 Browser 또는 로컬 Browser Harness를 이용해 상품 광고·협찬에 적합한 유튜버를 찾고, 실제 유튜브 채널·영상 페이지의 구독자·최근 영상·댓글·조회수·활동성·제품 소개·유료광고 경험을 검증하여 PASS·근접·탈락·검증 불가로 분류하고 HTML 보고서로 정리한다. 번들 로컬 UI에서 Browser Harness 최초 설치, Codex CLI 조건 확인, 실시간 JSONL 조사, 후보 상세 슬라이드, 5명 단위 추가 탐색도 실행한다. 유튜버 찾기, 유튜브 인플루언서 조사, 협찬·광고 크리에이터 발굴, 조건별 채널 선별, 조사 UI 열기·실행, 화면에서 유튜버 찾기 요청에 사용한다.
+description: 공개 웹 검색과 공식 Browser 또는 로컬 Browser Harness를 이용해 상품 광고·협찬에 적합한 유튜버를 찾고, 실제 유튜브 채널·영상 페이지의 구독자·최근 영상·댓글·조회수·활동성·제품 소개·유료광고 경험을 검증하여 PASS·근접·탈락·검증 불가로 분류하고 HTML 보고서로 정리한다. Windows와 macOS 번들 로컬 UI에서 Browser Harness 최초 설치, Codex CLI 조건 확인, 실시간 JSONL 조사, 후보 상세 슬라이드, 5명 단위 추가 탐색도 실행한다. 유튜버 찾기, 유튜브 인플루언서 조사, 협찬·광고 크리에이터 발굴, 조건별 채널 선별, 조사 UI 열기·실행, 화면에서 유튜버 찾기 요청에 사용한다.
 ---
 
 # 조건 기반 유튜버 찾기
@@ -31,14 +31,16 @@ description: 공개 웹 검색과 공식 Browser 또는 로컬 Browser Harness�
 
 사용자가 UI, 화면, 앱, 대시보드로 실행하거나 사용법을 쉽게 안내해 달라고 하면 별도 ZIP을 요구하지 말고 이 스킬에 포함된 UI를 실행한다.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<이 스킬 폴더>\scripts\start_ui.ps1"
+```text
+Windows: powershell -NoProfile -ExecutionPolicy Bypass -File "<이 스킬 폴더>\scripts\start_ui.ps1"
+macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 ```
 
 - 스킬 폴더는 현재 `SKILL.md`의 실제 위치를 기준으로 결정한다. 설치 경로나 현재 작업 폴더를 하드코딩하지 않는다.
+- 실행 환경을 확인해 Windows에서는 `scripts/start_ui.ps1`, macOS에서는 `scripts/start_ui.sh`를 사용한다. macOS에서 PowerShell 런처를 실행하거나 Windows에서 Bash 런처를 실행하지 않는다.
 - 런처는 호출한 프로젝트를 `CODEX_UI_WORKSPACE`로 전달하고 `http://127.0.0.1:43119/`만 연다.
 - Node.js와 로그인된 Codex CLI가 없으면 임의 설치하지 말고 필요한 항목을 사용자에게 알린다.
-- 첫 실행 전에 Browser Harness 사용자 계정 설치와 Chrome 연결 검사가 진행된다고 사용자에게 알린다. 런처는 공식 `uv` 설치 도구가 없으면 설치하고, 최신 `browser-harness` CLI와 Codex 스킬을 등록한 뒤 데몬 엔드포인트까지 확인한다.
+- 첫 실행 전에 Browser Harness 사용자 계정 설치와 Chrome 연결 검사가 진행된다고 사용자에게 알린다. Windows 런처는 공식 uv PowerShell 설치 스크립트, macOS 런처는 공식 `curl -LsSf https://astral.sh/uv/install.sh | sh` 흐름을 사용한다. 두 환경 모두 최신 `browser-harness` CLI와 Codex 스킬을 등록한 뒤 데몬 엔드포인트까지 확인한다.
 - Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용하도록 안내한 뒤 UI를 다시 실행한다. CAPTCHA·로그인과 마찬가지로 이 사용자 권한 단계를 우회하지 않는다.
 - UI의 조건 확인과 예시 생성은 별도 `read-only` Codex 실행이다. 조사 확정 후에만 네트워크가 허용된 조사 실행을 시작한다.
 - 조사 단계는 실제 JSONL 이벤트가 관찰된 항목만 완료 처리한다. `candidates.json → scored-candidates.json → influencer-report.html` 생성 순서 감사 결과도 표시한다.
