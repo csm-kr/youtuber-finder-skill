@@ -102,7 +102,7 @@ function publicRun(job) {
     finishedAt: job.finishedAt || null,
     exitCode: job.exitCode,
     error: job.error || null,
-    result: job.result || null
+    result: job.result || job.partialResult || null
   };
 }
 
@@ -179,25 +179,39 @@ function projectReportUrl(projectId) {
 }
 
 function projectFolderLauncher() {
-  if (process.platform === 'darwin') return { command: 'open', args: [], label: 'Finder' };
-  if (process.platform === 'win32') return { command: 'explorer.exe', args: [], label: '탐색기' };
-  return { command: 'xdg-open', args: [], label: '파일 관리자' };
+  if (process.platform === 'darwin') return { command: 'open', args: [] };
+  if (process.platform === 'win32') return { command: 'explorer.exe', args: [] };
+  return { command: 'xdg-open', args: [] };
 }
 
 function openProjectFolder(projectDir) {
   const launcher = projectFolderLauncher();
-  const result = spawnSync(launcher.command, [...launcher.args, projectDir], {
+  if (process.platform !== 'win32') {
+    const result = spawnSync(launcher.command, [...launcher.args, projectDir], {
+      cwd: projectDir,
+      encoding: 'utf8',
+      timeout: 5000,
+      shell: false
+    });
+    if (result.error) throw new Error(`폴더열기에 실패했습니다: ${result.error.message}`);
+    if (typeof result.status === 'number' && result.status !== 0) throw new Error('폴더열기에 실패했습니다.');
+    return Promise.resolve('폴더열기');
+  }
+
+  const child = spawn(launcher.command, [...launcher.args, projectDir], {
     cwd: projectDir,
-    encoding: 'utf8',
-    timeout: 5000,
-    windowsHide: true,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: false,
     shell: false
   });
-  if (result.error) throw new Error(`${launcher.label}를 열지 못했습니다: ${result.error.message}`);
-  if (typeof result.status === 'number' && result.status !== 0) {
-    throw new Error(`${launcher.label}를 열지 못했습니다.`);
-  }
-  return launcher.label;
+  return new Promise((resolve, reject) => {
+    child.once('error', error => reject(new Error(`폴더열기에 실패했습니다: ${error.message}`)));
+    child.once('spawn', () => {
+      child.unref();
+      resolve('폴더열기');
+    });
+  });
 }
 
 function projectTitle(query, criteria) {
@@ -253,6 +267,91 @@ function loadProject(projectId) {
 function candidateArray(value) {
   if (Array.isArray(value)) return value;
   return value && Array.isArray(value.candidates) ? value.candidates : [];
+}
+
+function scoredStatusToUi(status) {
+  return status === 'NEAR MATCH' ? 'NEAR' :
+    (['PASS', 'NEAR', 'FAIL', 'UNVERIFIED'].includes(status) ? status : 'UNVERIFIED');
+}
+
+function scoredFailureSummary(candidate) {
+  const failures = Array.isArray(candidate.failure_reasons) ? candidate.failure_reasons : [];
+  const issues = Array.isArray(candidate.verification_issues) ? candidate.verification_issues : [];
+  const messages = failures.map(failure => {
+    if (!failure || typeof failure !== 'object') return String(failure || '').trim();
+    const actual = failure.actual == null ? '' : `실제 ${failure.actual}`;
+    const required = failure.required == null ? '' : `기준 ${failure.required}`;
+    return [failure.message || failure.gate || '', actual, required].filter(Boolean).join(' · ');
+  }).concat(issues.map(issue => String(issue || '').trim())).filter(Boolean);
+  return messages.length ? messages.join(' / ') : null;
+}
+
+function scoredCandidateToUi(candidate, index) {
+  const selectedVideos = Array.isArray(candidate.selected_videos) && candidate.selected_videos.length
+    ? candidate.selected_videos
+    : (Array.isArray(candidate.recent_videos) ? candidate.recent_videos.filter(video => video && video.eligible !== false) : []);
+  const verificationIssues = Array.isArray(candidate.verification_issues) ? candidate.verification_issues : [];
+  const evidenceCompleteness = candidate.evidence_completeness || (
+    candidate.metric_window_complete && verificationIssues.length === 0 ? '완전' : (selectedVideos.length ? '부분' : '부족')
+  );
+  const channelName = String(candidate.channel_name || candidate.name || '채널명 확인 불가').trim();
+  const channelUrl = candidate.channel_url || candidate.url || null;
+  const stableKey = String(channelUrl || channelName || index + 1);
+  const stableId = candidate.id || `scored-${crypto.createHash('sha1').update(stableKey).digest('hex').slice(0, 12)}`;
+  let advertisingExperience = candidate.advertising_experience || null;
+  if (!advertisingExperience) {
+    if (candidate.sponsored_content_verified === true) advertisingExperience = '있음';
+    else if (candidate.sponsored_content_verified === false) advertisingExperience = '없음';
+    else advertisingExperience = '확인되지 않음';
+  }
+  return {
+    id: stableId,
+    name: channelName,
+    url: channelUrl,
+    status: scoredStatusToUi(candidate.status),
+    rank: candidate.priority_rank == null ? index + 1 : candidate.priority_rank,
+    subscribers: candidate.subscriber_count == null ? null : candidate.subscriber_count,
+    subscribers_display: candidate.subscriber_count_displayed || candidate.subscribers_display || null,
+    comment_total: candidate.comment_total == null ? null : candidate.comment_total,
+    average_comments: candidate.average_comments == null ? null : candidate.average_comments,
+    average_views: candidate.average_views == null ? null : candidate.average_views,
+    engagement_by_views: candidate.engagement_by_views == null ? null : candidate.engagement_by_views,
+    latest_upload: candidate.latest_upload_date || (selectedVideos[0] && selectedVideos[0].published_at) || null,
+    advertising_experience: advertisingExperience,
+    evidence_completeness: evidenceCompleteness,
+    score: candidate.weighted_recommendation_score == null ? (candidate.score == null ? null : candidate.score) : candidate.weighted_recommendation_score,
+    score_label: candidate.score_label || (candidate.weighted_recommendation_score == null ? '공개 근거 부족' : null),
+    checked_at: candidate.checked_at || '',
+    fit_summary: candidate.fit_summary || candidate.product_relevance_evidence || '',
+    recommendation_reason: candidate.recommendation_reason || '',
+    audience_summary: candidate.audience_summary || candidate.audience_evidence || '',
+    product_style: candidate.product_style || candidate.existing_product_style || '',
+    content_idea: candidate.content_idea || '',
+    advertising_detail: candidate.advertising_detail || candidate.advertising_experience_evidence || candidate.sponsorship_evidence || '',
+    cautions: candidate.cautions || '',
+    reason: candidate.reason || scoredFailureSummary(candidate),
+    videos: selectedVideos.map(video => ({
+      title: video.title || '제목 확인 불가',
+      published_at: video.published_at || null,
+      views: video.views == null ? null : video.views,
+      comments: video.comments == null ? null : video.comments,
+      url: video.url || null,
+      ad_label: video.ad_label || (video.sponsored === true ? '유료광고·협찬' : (video.sponsored === false ? '광고 아님' : '확인 불가'))
+    }))
+  };
+}
+
+function scoredPayloadToUiResult(payload, reportUrl = null) {
+  const candidates = candidateArray(payload).map(scoredCandidateToUi);
+  const passCount = candidates.filter(candidate => candidate.status === 'PASS').length;
+  const checkedAt = candidates.map(candidate => candidate.checked_at).filter(Boolean).sort().slice(-1)[0] || '';
+  return {
+    status: 'partial',
+    checked_at: checkedAt,
+    summary: `현재까지 검증 후보 ${candidates.length}명 · PASS ${passCount}명`,
+    report_path: reportUrl,
+    candidates
+  };
 }
 
 function mergeCandidates(existing, incoming) {
@@ -312,7 +411,8 @@ function updateProjectExecution(job, status, errorMessage = null) {
   execution.status = status;
   execution.error = errorMessage || null;
   if (status !== 'running') execution.finished_at = job.finishedAt || now;
-  const candidates = candidateArray(readJsonFile(path.join(job.projectDir, 'final-result.json'), {}));
+  const savedResult = readJsonFile(path.join(job.projectDir, 'final-result.json'), {});
+  const candidates = candidateArray(job.projectResult || job.partialResult || savedResult);
   manifest.executions = executions;
   manifest.status = status;
   manifest.updated_at = now;
@@ -338,12 +438,17 @@ function listProjects() {
 
 function projectPayload(projectId) {
   const { projectDir, manifest } = loadProject(projectId);
+  const finalResult = readJsonFile(path.join(projectDir, 'final-result.json'));
+  const scoredPayload = readJsonFile(path.join(projectDir, 'scored-candidates.json'));
+  const scoredResult = scoredPayload ? scoredPayloadToUiResult(scoredPayload, manifest.report_url || projectReportUrl(projectId)) : null;
+  const finalCount = candidateArray(finalResult).length;
+  const scoredCount = candidateArray(scoredResult).length;
   return {
     project: Object.assign({}, manifest, {
       project_path: projectDir,
       report_available: fs.existsSync(path.join(projectDir, 'influencer-report.html'))
     }),
-    result: readJsonFile(path.join(projectDir, 'final-result.json'))
+    result: scoredCount > finalCount ? Object.assign({}, finalResult || {}, scoredResult) : finalResult
   };
 }
 
@@ -379,8 +484,9 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     'Do not mix longform and Shorts in one sample. If both are requested, evaluate them as separate cohorts.',
     'Do not relax required gates. Unknown public values must remain null. Use the skill scripts for scoring and HTML rendering.',
     'Each execution is capped at 5 candidates to reduce YouTube automation and bot-detection risk.',
-    'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) direct YouTube verification with Browser Harness, (3) write candidates.json, (4) run score_candidates.py and write scored-candidates.json, (5) run render_report.py and write influencer-report.html, (6) visually QA that exact HTML with Browser Harness, (7) return the final schema result.',
-    'Do not create scored-candidates.json before candidates.json, and do not create the HTML report before scored-candidates.json.',
+    'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) verify candidates one at a time with Browser Harness, (3) immediately after each single candidate is verified, append that raw record to cumulative candidates.json and run score_candidates.py over the full cumulative file to overwrite scored-candidates.json, (4) repeat the candidate checkpoint until this batch is done, (5) run render_report.py and write influencer-report.html, (6) visually QA that exact HTML with Browser Harness, (7) return the final schema result.',
+    'Do not wait for the whole batch before the candidates.json and scored-candidates.json checkpoint. The local UI watches scored-candidates.json and must be able to show each newly verified PASS while the research phase continues.',
+    'Write each JSON checkpoint as one complete valid JSON document so the UI never reads a partial file. Do not create scored-candidates.json before candidates.json, and do not create the HTML report before scored-candidates.json.',
     'For UI stage auditing, include the literal filename influencer-report.html in the Browser Harness command that opens the generated report for visual QA.',
     `This is the single persistent project folder. Read previous results from it and write all research outputs directly inside it, without batch subfolders: ${runDir}`,
     'Keep these cumulative filenames at the project-folder root: candidates.json, scored-candidates.json, influencer-report.html. Do not open the HTML report for the user or navigate the dashboard away from its UI; Browser Harness may open it only for visual QA.',
@@ -490,12 +596,75 @@ function inspectPipelineArtifacts(job) {
   return { complete, ordered, artifacts };
 }
 
+function updateProjectLiveCounts(job, liveResult) {
+  if (!job.projectDir) return;
+  const manifestPath = path.join(job.projectDir, 'project.json');
+  const manifest = readJsonFile(manifestPath);
+  if (!manifest) return;
+  const candidates = candidateArray(liveResult);
+  manifest.status = 'running';
+  manifest.updated_at = new Date().toISOString();
+  manifest.candidate_count = candidates.length;
+  manifest.pass_count = candidates.filter(candidate => candidate.status === 'PASS').length;
+  manifest.report_url = job.reportUrl;
+  writeJsonAtomic(manifestPath, manifest);
+}
+
+function emitLiveScoredResult(job) {
+  if (!job || !job.runDir || !['starting', 'running'].includes(job.status)) return;
+  const scoredPath = path.join(job.runDir, 'scored-candidates.json');
+  let raw;
+  let payload;
+  try {
+    raw = fs.readFileSync(scoredPath, 'utf8');
+    payload = JSON.parse(raw);
+  } catch (_) {
+    return;
+  }
+  const candidates = candidateArray(payload);
+  if (!candidates.length) return;
+  const signature = crypto.createHash('sha1').update(raw).digest('hex');
+  if (signature === job.liveScoredSignature) return;
+  job.liveScoredSignature = signature;
+  job.partialResult = scoredPayloadToUiResult(payload, job.reportUrl);
+  updateProjectLiveCounts(job, job.partialResult);
+  emit(job, {
+    type: 'server.partial_result',
+    source: 'server',
+    result: job.partialResult,
+    project_id: job.projectId,
+    project_path: job.projectDir,
+    report_url: job.reportUrl,
+    report_available: fs.existsSync(path.join(job.runDir, 'influencer-report.html')),
+    batch_number: job.batchNumber
+  });
+}
+
+function pollResearchArtifacts(job) {
+  if (!job || !job.runDir || !job.pipelineStageStatus) return;
+  observePipelineArtifacts(job);
+  emitLiveScoredResult(job);
+}
+
+function startResearchArtifactPolling(job) {
+  if (!job || job.artifactPoller) return;
+  pollResearchArtifacts(job);
+  job.artifactPoller = setInterval(() => pollResearchArtifacts(job), 750);
+  if (typeof job.artifactPoller.unref === 'function') job.artifactPoller.unref();
+}
+
+function stopResearchArtifactPolling(job) {
+  if (!job || !job.artifactPoller) return;
+  clearInterval(job.artifactPoller);
+  job.artifactPoller = null;
+}
+
 function buildExamplePrompt(seedQuery) {
   return [
     'Create one Korean natural-language request for finding YouTube influencers for a product sponsorship campaign.',
     'This is only a request-writing task. Do not browse the web, inspect files, call tools, or perform influencer research.',
     'Return a final JSON object that exactly matches the supplied output schema.',
-    'The query must ask for Korean YouTubers and must request exactly 5 results because the UI caps results at 5 to reduce YouTube automation and bot-detection risk.',
+    'The query must ask for Korean YouTubers and must request exactly 5 PASS results. Each execution verifies at most 5 candidates, and the UI automatically runs additional unique-candidate batches until the PASS target is met.',
     'Choose one concrete consumer product. Vary the product category and the condition structure instead of copying the seed request.',
     'Include 2 to 4 useful conditions selected from subscriber range, recent longform or Shorts sample size, average views, average or total comments, upload recency, preferred content context, or advertising experience.',
     'Keep longform and Shorts as separate cohorts when both are mentioned. Do not invent channel names or research results.',
@@ -518,7 +687,7 @@ function buildCriteriaPrompt(query) {
     'Defaults when omitted: market 한국, language 한국어, subscriber_max 100000, recent_video_count 3, recent_content_type longform, upload_recency_days 90, sponsored_content_required false, strictness strict, near_match_tolerance 0.1, require_complete_evidence true.',
     'If no comment rule is requested, use comment_rule total while leaving both comment thresholds null.',
     'If both longform and Shorts are requested, include both in content_cohorts and keep their samples separate. Otherwise include one cohort.',
-    'The UI can return at most 5 candidates to reduce YouTube automation and bot-detection risk. Preserve the user number in requested_result_count, cap result_count at 5, and set bot_limit_applied correctly.',
+    'The UI accepts a PASS target of at most 5 to reduce YouTube automation and bot-detection risk. Preserve the user number in requested_result_count, cap the PASS target result_count at 5, and set bot_limit_applied correctly.',
     `Set evaluation_date to ${evaluationDate}.`,
     'Do not invent channel names, metrics, or research findings.',
     '',
@@ -772,10 +941,14 @@ function startCodexRun(query, criteria, options = {}) {
     backgroundBrowser,
     browserEnv,
     browserRuntimeDir,
-    browserResourcesCleaned: false
+    browserResourcesCleaned: false,
+    liveScoredSignature: null,
+    partialResult: null,
+    artifactPoller: null
   };
   runs.set(id, job);
   updateProjectExecution(job, 'running');
+  startResearchArtifactPolling(job);
 
   const args = [
     'exec', '--json', '--ephemeral', '--color', 'never',
@@ -813,6 +986,8 @@ function startCodexRun(query, criteria, options = {}) {
   child.stdout.on('data', chunk => parseJsonLines(job, chunk, 'stdoutBuffer'));
   child.stderr.on('data', chunk => parseJsonLines(job, chunk, 'stderrBuffer'));
   child.on('error', error => {
+    pollResearchArtifacts(job);
+    stopResearchArtifactPolling(job);
     job.status = 'failed';
     job.error = error.message;
     job.finishedAt = new Date().toISOString();
@@ -823,6 +998,8 @@ function startCodexRun(query, criteria, options = {}) {
     finishStreams(job);
   });
   child.on('close', code => {
+    pollResearchArtifacts(job);
+    stopResearchArtifactPolling(job);
     cleanupBrowserResources(job);
     if (job.status === 'cancelled' || job.status === 'failed') {
       cleanupExecutionRoot(job);
@@ -1079,6 +1256,8 @@ function startCriteriaRun(query) {
 
 function cancelJob(job) {
   if (!job || !['starting', 'running'].includes(job.status)) return false;
+  pollResearchArtifacts(job);
+  stopResearchArtifactPolling(job);
   job.status = 'cancelled';
   job.finishedAt = new Date().toISOString();
   if (job.child && !job.child.killed) job.child.kill();
@@ -1153,7 +1332,7 @@ const server = http.createServer(async (req, res) => {
       if (!projectAction && req.method === 'GET') return json(res, 200, projectPayload(projectId));
       if (projectAction === 'report' && req.method === 'GET') return serveFile(res, path.join(projectDir, 'influencer-report.html'));
       if (projectAction === 'open-folder' && req.method === 'POST') {
-        const opener = openProjectFolder(projectDir);
+        const opener = await openProjectFolder(projectDir);
         return json(res, 200, { ok: true, opener, projectPath: projectDir });
       }
       return json(res, 405, { error: '지원하지 않는 프로젝트 작업입니다.' });
@@ -1248,17 +1427,27 @@ const server = http.createServer(async (req, res) => {
   return serveFile(res, filePath);
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`YouTube Influencer Finder: http://${HOST}:${PORT}`);
-  console.log(`Codex CLI: ${codexVersion || 'not detected'}`);
-  console.log(`Browser Harness: ${browserHarnessVersion || 'not detected'}`);
-  if (WORKSPACE !== REQUESTED_WORKSPACE) console.log(`Writable workspace adjusted to: ${WORKSPACE}`);
-});
-
 function shutdown() {
   for (const job of runs.values()) cancelJob(job);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 3000).unref();
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`YouTube Influencer Finder: http://${HOST}:${PORT}`);
+    console.log(`Codex CLI: ${codexVersion || 'not detected'}`);
+    console.log(`Browser Harness: ${browserHarnessVersion || 'not detected'}`);
+    if (WORKSPACE !== REQUESTED_WORKSPACE) console.log(`Writable workspace adjusted to: ${WORKSPACE}`);
+  });
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = {
+  server,
+  candidateArray,
+  scoredCandidateToUi,
+  scoredPayloadToUiResult,
+  mergeCandidates,
+  projectPayload
+};

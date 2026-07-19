@@ -12,6 +12,8 @@
   "updated_at": "YYYY-MM-DDTHH:MM:SS+09:00",
   "candidate_count": 30,
   "verified_count": 8,
+  "pass_count": 1,
+  "target_pass_count": 5,
   "logs": [
     "[criteria] 일반 영상 3개 · 평균 댓글 50개 · 평균 조회수 1만 조건 확정",
     "[discovery] 공개 검색으로 중복 제거 후보 30개 수집",
@@ -36,6 +38,8 @@
 - `run_id`는 프롬프트의 `UI_RUN_ID`와 정확히 일치시킨다.
 - `updated_at`은 상태 파일을 실제 갱신한 시각으로 기록한다.
 - `candidate_count`와 `verified_count`는 확인된 실제 개수만 넣는다. 아직 모르면 생략한다.
+- `pass_count`와 `target_pass_count`는 현재까지 계산으로 확정된 PASS 수와 사용자가 요청한 PASS 목표 수다. `result_count`를 단순 반환 행 수로 해석하지 않는다.
+- 후보 한 명의 검증이 끝날 때마다 누적 `candidates.json`을 완전한 JSON 문서로 저장하고 스코어러를 실행해 누적 `scored-candidates.json`을 갱신한다. UI는 이 파일에서 새 PASS를 읽어 조사 중에도 결과 화면을 갱신한다.
 - `logs`는 최대 50개를 유지하고, 실제 완료 순서대로 짧게 적는다. 추정 진행률이나 가짜 CLI 출력을 만들지 않는다.
 - 상태 파일은 유효한 JSON 한 개로 완전히 교체하여 UI가 부분 JSON을 읽지 않게 한다.
 - `complete`를 기록하기 전에 `UI_SCORED_PATH`에 최종 계산 JSON, `UI_REPORT_PATH`에 최종 HTML을 복사하고 두 파일을 확인한다.

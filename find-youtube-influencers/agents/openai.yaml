@@ -1,4 +1,4 @@
 interface:
   display_name: "유튜브 인플루언서 파인더"
-  short_description: "로컬 UI와 Browser Use로 협찬 유튜버를 검증합니다."
+  short_description: "PASS 목표까지 조사하며 검증 결과를 실시간으로 보여줍니다."
   default_prompt: "$find-youtube:find-youtube-influencers를 사용해 로컬 조사 UI를 열고 조건에 맞는 협찬 유튜버 5명을 검증해 주세요."
