@@ -11,11 +11,13 @@ const HOST = '127.0.0.1';
 const PORT = Number(process.env.CODEX_UI_PORT || 43119);
 const ROOT = __dirname;
 const RUNS_DIR = path.join(ROOT, 'runs');
-const REQUESTED_WORKSPACE = process.env.CODEX_UI_WORKSPACE ? path.resolve(process.env.CODEX_UI_WORKSPACE) : path.resolve(ROOT, '..');
+const SKILL_ROOT = path.resolve(ROOT, '..', '..');
+const REQUESTED_WORKSPACE = process.env.CODEX_UI_WORKSPACE ? path.resolve(process.env.CODEX_UI_WORKSPACE) : SKILL_ROOT;
 const runsRelativeToWorkspace = path.relative(REQUESTED_WORKSPACE, RUNS_DIR);
 const WORKSPACE = runsRelativeToWorkspace === '' || (!runsRelativeToWorkspace.startsWith('..') && !path.isAbsolute(runsRelativeToWorkspace))
   ? REQUESTED_WORKSPACE
   : ROOT;
+const PROJECTS_DIR = path.join(WORKSPACE, 'projects');
 const SCHEMA_PATH = path.join(ROOT, 'result-schema.json');
 const EXAMPLE_SCHEMA_PATH = path.join(ROOT, 'example-schema.json');
 const CRITERIA_SCHEMA_PATH = path.join(ROOT, 'criteria-schema.json');
@@ -61,6 +63,7 @@ const MAX_BODY_BYTES = 32 * 1024;
 const runs = new Map();
 
 fs.mkdirSync(RUNS_DIR, { recursive: true });
+fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 
 function json(res, status, value) {
   const body = JSON.stringify(value);
@@ -93,6 +96,9 @@ function readBody(req) {
 function publicRun(job) {
   return {
     runId: job.id,
+    projectId: job.projectId || null,
+    projectPath: job.projectDir || null,
+    reportUrl: job.reportUrl || null,
     status: job.status,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt || null,
@@ -119,6 +125,214 @@ function finishStreams(job) {
   job.listeners.clear();
 }
 
+function isPathInside(parentDir, candidatePath) {
+  const parent = path.resolve(parentDir);
+  const candidate = path.resolve(candidatePath);
+  const relative = path.relative(parent, candidate);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+function projectSlug(value) {
+  const slug = String(value || '')
+    .normalize('NFKC')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.\s-]+|[.\s-]+$/g, '')
+    .slice(0, 48);
+  return slug || 'youtube-influencers';
+}
+
+function createProjectId(query, criteria) {
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const label = criteria.product || criteria.category || String(query).split(/\s+/).slice(0, 5).join(' ');
+  return `${date}-${projectSlug(label)}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function resolveProjectDir(projectId) {
+  const id = String(projectId || '').trim();
+  if (!id || id !== path.basename(id) || /[<>:"/\\|?*\u0000-\u001f]/.test(id)) {
+    const error = new Error('프로젝트 ID가 올바르지 않습니다.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const projectDir = path.resolve(PROJECTS_DIR, id);
+  if (!isPathInside(PROJECTS_DIR, projectDir)) {
+    const error = new Error('프로젝트 경로가 허용된 폴더 밖을 가리킵니다.');
+    error.statusCode = 400;
+    throw error;
+  }
+  return projectDir;
+}
+
+function readJsonFile(filePath, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(filePath, 'utf8')); }
+  catch (_) { return fallback; }
+}
+
+function writeJsonAtomic(filePath, value) {
+  const tempPath = `${filePath}.${process.pid}-${crypto.randomBytes(3).toString('hex')}.tmp`;
+  fs.writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
+function projectReportUrl(projectId) {
+  return `/api/projects/${encodeURIComponent(projectId)}/report`;
+}
+
+function projectTitle(query, criteria) {
+  const title = String(criteria.product || criteria.category || '').trim();
+  if (title) return title.slice(0, 80);
+  return String(query || '유튜버 조사').replace(/\s+/g, ' ').trim().slice(0, 80) || '유튜버 조사';
+}
+
+function createProject(query, criteria, projectId) {
+  const projectDir = resolveProjectDir(projectId);
+  if (fs.existsSync(projectDir)) {
+    const error = new Error('같은 프로젝트 폴더가 이미 존재합니다.');
+    error.statusCode = 409;
+    throw error;
+  }
+  fs.mkdirSync(projectDir, { recursive: false });
+  const now = new Date().toISOString();
+  const manifest = {
+    project_id: projectId,
+    title: projectTitle(query, criteria),
+    query,
+    criteria,
+    target_pass_count: Math.min(5, Math.max(1, Number(criteria.result_count || 5))),
+    pass_count: 0,
+    candidate_count: 0,
+    status: 'created',
+    created_at: now,
+    updated_at: now,
+    report_url: projectReportUrl(projectId),
+    files: {
+      candidates: 'candidates.json',
+      scored_candidates: 'scored-candidates.json',
+      report: 'influencer-report.html',
+      result: 'final-result.json'
+    },
+    executions: []
+  };
+  writeJsonAtomic(path.join(projectDir, 'project.json'), manifest);
+  return { projectDir, manifest };
+}
+
+function loadProject(projectId) {
+  const projectDir = resolveProjectDir(projectId);
+  const manifest = readJsonFile(path.join(projectDir, 'project.json'));
+  if (!manifest || manifest.project_id !== projectId) {
+    const error = new Error('저장된 프로젝트를 찾을 수 없습니다.');
+    error.statusCode = 404;
+    throw error;
+  }
+  return { projectDir, manifest };
+}
+
+function candidateArray(value) {
+  if (Array.isArray(value)) return value;
+  return value && Array.isArray(value.candidates) ? value.candidates : [];
+}
+
+function mergeCandidates(existing, incoming) {
+  const merged = [];
+  const urls = new Set();
+  const names = new Set();
+  for (const candidate of [...candidateArray(existing), ...candidateArray(incoming)]) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const url = String(candidate.url || candidate.channel_url || '').trim().toLowerCase().replace(/\/+$/, '');
+    const name = String(candidate.name || candidate.channel_name || '').trim().toLowerCase();
+    if ((!url && !name) || (url && urls.has(url)) || (name && names.has(name))) continue;
+    if (url) urls.add(url);
+    if (name) names.add(name);
+    merged.push(candidate);
+  }
+  return merged;
+}
+
+function projectExclusions(projectDir) {
+  const exclusions = [];
+  for (const filename of ['final-result.json', 'candidates.json', 'scored-candidates.json']) {
+    for (const candidate of candidateArray(readJsonFile(path.join(projectDir, filename), []))) {
+      const name = String(candidate.name || candidate.channel_name || '').trim();
+      const url = String(candidate.url || candidate.channel_url || '').trim();
+      if (name || url) exclusions.push({ name, url });
+    }
+  }
+  return mergeCandidates([], exclusions);
+}
+
+function mergeProjectResult(projectDir, batchResult, reportUrl) {
+  const outputPath = path.join(projectDir, 'final-result.json');
+  const previous = readJsonFile(outputPath, {});
+  const result = Object.assign({}, previous, batchResult, {
+    status: batchResult.status === 'failed' ? 'partial' : (batchResult.status || 'completed'),
+    checked_at: batchResult.checked_at || previous.checked_at || null,
+    summary: [previous.summary, batchResult.summary].filter(Boolean).join('\n추가 조사: '),
+    report_path: reportUrl,
+    candidates: mergeCandidates(previous, batchResult)
+  });
+  writeJsonAtomic(outputPath, result);
+  return result;
+}
+
+function updateProjectExecution(job, status, errorMessage = null) {
+  if (!job.projectId || !job.projectDir) return;
+  const manifestPath = path.join(job.projectDir, 'project.json');
+  const manifest = readJsonFile(manifestPath);
+  if (!manifest) return;
+  const now = new Date().toISOString();
+  const executions = Array.isArray(manifest.executions) ? manifest.executions : [];
+  let execution = executions.find(item => item.run_id === job.id);
+  if (!execution) {
+    execution = { run_id: job.id, batch_number: job.batchNumber, started_at: job.startedAt };
+    executions.push(execution);
+  }
+  execution.status = status;
+  execution.error = errorMessage || null;
+  if (status !== 'running') execution.finished_at = job.finishedAt || now;
+  const candidates = candidateArray(readJsonFile(path.join(job.projectDir, 'final-result.json'), {}));
+  manifest.executions = executions;
+  manifest.status = status;
+  manifest.updated_at = now;
+  manifest.candidate_count = candidates.length;
+  manifest.pass_count = candidates.filter(candidate => candidate.status === 'PASS').length;
+  manifest.report_url = job.reportUrl;
+  writeJsonAtomic(manifestPath, manifest);
+}
+
+function listProjects() {
+  const projects = [];
+  for (const entry of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifest = readJsonFile(path.join(PROJECTS_DIR, entry.name, 'project.json'));
+    if (!manifest || manifest.project_id !== entry.name) continue;
+    projects.push(Object.assign({}, manifest, {
+      project_path: path.join(PROJECTS_DIR, entry.name),
+      report_available: fs.existsSync(path.join(PROJECTS_DIR, entry.name, 'influencer-report.html'))
+    }));
+  }
+  return projects.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+}
+
+function projectPayload(projectId) {
+  const { projectDir, manifest } = loadProject(projectId);
+  return {
+    project: Object.assign({}, manifest, {
+      project_path: projectDir,
+      report_available: fs.existsSync(path.join(projectDir, 'influencer-report.html'))
+    }),
+    result: readJsonFile(path.join(projectDir, 'final-result.json'))
+  };
+}
+
+function cleanupExecutionRoot(job) {
+  const target = job && job.executionRoot;
+  if (!target || !isPathInside(RUNS_DIR, target) || !path.basename(target).startsWith('research-')) return;
+  try { fs.rmSync(target, { recursive: true, force: true }); } catch (_) {}
+}
+
 function buildPrompt(query, criteria, runDir, options = {}) {
   const safeCriteria = JSON.stringify(criteria, null, 2);
   const excludeChannels = Array.isArray(options.excludeChannels) ? options.excludeChannels : [];
@@ -127,7 +341,10 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     '[Additional batch]',
     `This is sequential batch ${Math.max(2, Number(options.batchNumber || 2))}. Return up to 5 NEW candidates that are not in the exclusion list below.`,
     'Treat matching channel URLs as duplicates. Also avoid the same channel when only the channel name matches.',
-    'Do a fresh discovery pass for new candidates and run the full verification, scoring, and report pipeline again. Do not merely re-rank or repeat the previous candidates.',
+    'Read the existing candidates.json, scored-candidates.json, final-result.json, and influencer-report.html in the project folder before discovery.',
+    'Do not reopen or re-research an existing channel unless it is necessary only to repair a clearly incomplete saved record. Do a fresh discovery pass for new candidates.',
+    'Append and de-duplicate the new verified raw records into the existing candidates.json. Then score the full cumulative candidates.json and overwrite scored-candidates.json and influencer-report.html with cumulative results.',
+    'The final schema response for this batch must contain only newly researched candidates, up to 5. The files in the project folder must contain cumulative results.',
     '[Already shown channels — exclude]',
     JSON.stringify(excludeChannels, null, 2)
   ] : [];
@@ -145,7 +362,8 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) direct YouTube verification with Browser Harness, (3) write candidates.json, (4) run score_candidates.py and write scored-candidates.json, (5) run render_report.py and write influencer-report.html, (6) visually QA that exact HTML with Browser Harness, (7) return the final schema result.',
     'Do not create scored-candidates.json before candidates.json, and do not create the HTML report before scored-candidates.json.',
     'For UI stage auditing, include the literal filename influencer-report.html in the Browser Harness command that opens the generated report for visual QA.',
-    `Write intermediate JSON and the self-contained HTML report only inside: ${runDir}`,
+    `This is the single persistent project folder. Read previous results from it and write all research outputs directly inside it, without batch subfolders: ${runDir}`,
+    'Keep these cumulative filenames at the project-folder root: candidates.json, scored-candidates.json, influencer-report.html. Do not open the HTML report for the user or navigate the dashboard away from its UI; Browser Harness may open it only for visual QA.',
     'Return a final JSON object that exactly matches the supplied output schema. Candidate URLs and video URLs must be URLs you actually verified.',
     'Map NEAR MATCH to the schema status value NEAR. Use evidence_completeness values such as 완전, 부분, or 부족.',
     'If no candidate passes, return verified NEAR/FAIL/UNVERIFIED candidates up to 5 and explain this in summary. Never fabricate candidates or metrics.',
@@ -450,19 +668,53 @@ function startCodexRun(query, criteria, options = {}) {
   }
 
   const idPrefix = options.isExpansion ? 'more-' : '';
-  const id = `${idPrefix}${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}`;
-  const runDir = path.join(RUNS_DIR, id);
-  fs.mkdirSync(runDir, { recursive: true });
-  const browserRunHome = path.join(runDir, '.browser-harness');
+  const id = `research-${idPrefix}${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}`;
+  let projectId;
+  let projectDir;
+  let project;
+  if (options.isExpansion) {
+    projectId = String(options.projectId || '').trim();
+    if (!projectId) {
+      const error = new Error('추가 조사에는 기존 프로젝트 ID가 필요합니다.');
+      error.statusCode = 400;
+      throw error;
+    }
+    ({ projectDir, manifest: project } = loadProject(projectId));
+  } else {
+    projectId = createProjectId(query, criteria);
+    ({ projectDir, manifest: project } = createProject(query, criteria, projectId));
+  }
+  const storedExclusions = options.isExpansion ? projectExclusions(projectDir) : [];
+  const excludeChannels = mergeCandidates(storedExclusions, options.excludeChannels || [])
+    .map(candidate => ({
+      name: String(candidate.name || candidate.channel_name || '').trim(),
+      url: String(candidate.url || candidate.channel_url || '').trim()
+    }));
+  const executionRoot = path.join(RUNS_DIR, id);
+  fs.mkdirSync(executionRoot, { recursive: true });
+  const browserRunHome = path.join(executionRoot, '.browser-harness');
   const browserRuntimeDir = path.join(browserRunHome, 'runtime');
   const browserTmpDir = path.join(browserRunHome, 'tmp');
   const browserWorkspaceDir = path.join(browserRunHome, 'agent-workspace');
   fs.mkdirSync(browserRuntimeDir, { recursive: true });
   fs.mkdirSync(browserTmpDir, { recursive: true });
   fs.mkdirSync(browserWorkspaceDir, { recursive: true });
-  const browserRuntime = prepareBrowserRuntime(browserRuntimeDir);
-  const outputPath = path.join(runDir, 'final-result.json');
-  const prompt = buildPrompt(query, criteria, runDir, options);
+  let browserRuntime;
+  try {
+    browserRuntime = prepareBrowserRuntime(browserRuntimeDir);
+  } catch (error) {
+    project.status = 'failed';
+    project.last_error = error.message;
+    project.updated_at = new Date().toISOString();
+    writeJsonAtomic(path.join(projectDir, 'project.json'), project);
+    if (isPathInside(RUNS_DIR, executionRoot) && path.basename(executionRoot).startsWith('research-')) {
+      try { fs.rmSync(executionRoot, { recursive: true, force: true }); } catch (_) {}
+    }
+    throw error;
+  }
+  const outputPath = path.join(executionRoot, 'codex-result.json');
+  const reportUrl = projectReportUrl(projectId);
+  const prompt = buildPrompt(query, criteria, projectDir, Object.assign({}, options, { excludeChannels }));
   const job = {
     id,
     status: 'starting',
@@ -477,12 +729,18 @@ function startCodexRun(query, criteria, options = {}) {
     stderrBuffer: '',
     child: null,
     outputPath,
-    runDir,
+    runDir: projectDir,
+    executionRoot,
+    projectId,
+    projectDir,
+    project,
+    reportUrl,
     isExpansion: Boolean(options.isExpansion),
     batchNumber: Math.max(1, Number(options.batchNumber || 1)),
     pipelineStageStatus: new Map()
   };
   runs.set(id, job);
+  updateProjectExecution(job, 'running');
 
   const args = [
     'exec', '--json', '--ephemeral', '--color', 'never',
@@ -499,6 +757,9 @@ function startCodexRun(query, criteria, options = {}) {
     type: 'server.started',
     source: 'server',
     run_id: id,
+    project_id: projectId,
+    project_path: projectDir,
+    report_url: reportUrl,
     command: `codex exec --json --ephemeral --sandbox ${CODEX_SANDBOX} -c sandbox_workspace_write.network_access=true --output-schema result-schema.json -`
   });
 
@@ -525,11 +786,16 @@ function startCodexRun(query, criteria, options = {}) {
     job.status = 'failed';
     job.error = error.message;
     job.finishedAt = new Date().toISOString();
+    updateProjectExecution(job, 'failed', error.message);
     emit(job, { type: 'server.failed', source: 'server', message: error.message });
+    cleanupExecutionRoot(job);
     finishStreams(job);
   });
   child.on('close', code => {
-    if (job.status === 'cancelled' || job.status === 'failed') return;
+    if (job.status === 'cancelled' || job.status === 'failed') {
+      cleanupExecutionRoot(job);
+      return;
+    }
     job.exitCode = code;
     job.finishedAt = new Date().toISOString();
     if (job.stdoutBuffer.trim()) parseJsonLines(job, '\n', 'stdoutBuffer');
@@ -537,23 +803,48 @@ function startCodexRun(query, criteria, options = {}) {
     try {
       const raw = fs.readFileSync(outputPath, 'utf8').trim();
       job.result = JSON.parse(raw);
+      job.result.report_path = job.reportUrl;
+      job.projectResult = mergeProjectResult(job.projectDir, job.result, job.reportUrl);
       observePipelineArtifacts(job);
       const pipeline = inspectPipelineArtifacts(job);
       emit(job, { type: 'server.pipeline', source: 'server', pipeline });
-      emit(job, { type: 'server.result', source: 'server', result: job.result });
+      emit(job, {
+        type: 'server.result',
+        source: 'server',
+        result: job.result,
+        project_id: job.projectId,
+        project_path: job.projectDir,
+        report_url: job.reportUrl
+      });
       if (job.result.status === 'failed') {
         job.status = 'failed';
         job.error = job.result.summary || 'Codex가 검증을 완료하지 못했습니다.';
+        updateProjectExecution(job, 'failed', job.error);
         emit(job, { type: 'server.failed', source: 'server', exit_code: code, message: job.error });
       } else {
         job.status = code === 0 ? 'completed' : 'partial';
-        emit(job, { type: 'server.completed', source: 'server', exit_code: code, status: job.status });
+        updateProjectExecution(job, job.status);
+        const latestProject = readJsonFile(path.join(job.projectDir, 'project.json'), {});
+        emit(job, {
+          type: 'server.completed',
+          source: 'server',
+          exit_code: code,
+          status: job.status,
+          project_id: job.projectId,
+          project_path: job.projectDir,
+          report_url: job.reportUrl,
+          pass_count: latestProject.pass_count || 0,
+          target_pass_count: latestProject.target_pass_count || 5,
+          candidate_count: latestProject.candidate_count || 0
+        });
       }
     } catch (error) {
       job.status = 'failed';
       job.error = code === 0 ? `최종 구조화 결과를 읽지 못했습니다: ${error.message}` : `Codex CLI가 종료 코드 ${code}로 끝났습니다.`;
+      updateProjectExecution(job, 'failed', job.error);
       emit(job, { type: 'server.failed', source: 'server', exit_code: code, message: job.error });
     }
+    cleanupExecutionRoot(job);
     setTimeout(() => finishStreams(job), 100);
   });
   child.stdin.end(prompt, 'utf8');
@@ -759,6 +1050,7 @@ function cancelJob(job) {
   job.status = 'cancelled';
   job.finishedAt = new Date().toISOString();
   if (job.child && !job.child.killed) job.child.kill();
+  updateProjectExecution(job, 'cancelled', '사용자가 조사를 중지했습니다.');
   emit(job, { type: 'server.cancelled', source: 'server', message: '사용자가 조사를 중지했습니다.' });
   setTimeout(() => finishStreams(job), 100);
   return true;
@@ -812,11 +1104,28 @@ const server = http.createServer(async (req, res) => {
       browser_harness_ready: browserHarnessVersionProbe.status === 0 && browserHarnessEndpointReady(),
       browser_harness_version: browserHarnessVersion || null,
       workspace: WORKSPACE,
+      projects_path: PROJECTS_DIR,
       requested_workspace: REQUESTED_WORKSPACE,
       sandbox: CODEX_SANDBOX,
       network_access: CODEX_SANDBOX === 'workspace-write',
       active_run_id: ([...runs.values()].find(job => ['starting', 'running'].includes(job.status)) || {}).id || null
     });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/projects') {
+    return json(res, 200, { projects: listProjects(), projectsPath: PROJECTS_DIR });
+  }
+
+  const projectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(report))?$/);
+  if (projectMatch && req.method === 'GET') {
+    try {
+      const projectId = decodeURIComponent(projectMatch[1]);
+      const { projectDir } = loadProject(projectId);
+      if (projectMatch[2] === 'report') return serveFile(res, path.join(projectDir, 'influencer-report.html'));
+      return json(res, 200, projectPayload(projectId));
+    } catch (error) {
+      return json(res, error.statusCode || 400, { error: error.message });
+    }
   }
 
   if (req.method === 'POST' && url.pathname === '/api/runs') {
@@ -831,10 +1140,20 @@ const server = http.createServer(async (req, res) => {
         name: String((channel && channel.name) || '').trim().slice(0, 200),
         url: String((channel && channel.url) || '').trim().slice(0, 1000)
       })).filter(channel => channel.name || channel.url);
-      const isExpansion = Boolean(body.is_expansion) && excludeChannels.length > 0;
+      const projectId = String(body.project_id || '').trim();
+      const isExpansion = Boolean(body.is_expansion);
+      if (isExpansion && !projectId) return json(res, 400, { error: '추가 조사에는 기존 프로젝트 ID가 필요합니다.' });
       const batchNumber = Math.max(1, Math.min(20, Number(body.batch_number || (isExpansion ? 2 : 1))));
-      const job = startCodexRun(query, criteria, { isExpansion, batchNumber, excludeChannels });
-      return json(res, 202, { runId: job.id, eventsUrl: `/api/runs/${job.id}/events`, isExpansion, batchNumber });
+      const job = startCodexRun(query, criteria, { isExpansion, batchNumber, excludeChannels, projectId });
+      return json(res, 202, {
+        runId: job.id,
+        eventsUrl: `/api/runs/${job.id}/events`,
+        isExpansion,
+        batchNumber,
+        projectId: job.projectId,
+        projectPath: job.projectDir,
+        reportUrl: job.reportUrl
+      });
     } catch (error) {
       return json(res, error.statusCode || 400, { error: error.message, activeRunId: error.activeRunId || null });
     }

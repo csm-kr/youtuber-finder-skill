@@ -38,13 +38,16 @@ macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 
 - 스킬 폴더는 현재 `SKILL.md`의 실제 위치를 기준으로 결정한다. 설치 경로나 현재 작업 폴더를 하드코딩하지 않는다.
 - 실행 환경을 확인해 Windows에서는 `scripts/start_ui.ps1`, macOS에서는 `scripts/start_ui.sh`를 사용한다. macOS에서 PowerShell 런처를 실행하거나 Windows에서 Bash 런처를 실행하지 않는다.
-- 런처는 호출한 프로젝트를 `CODEX_UI_WORKSPACE`로 전달하고 `http://127.0.0.1:43119/`만 연다.
+- 런처는 이 스킬 루트를 `CODEX_UI_WORKSPACE`로 전달하고 `http://127.0.0.1:43119/`만 연다. 조사 프로젝트는 그 루트의 `projects/`에 저장한다.
 - Node.js와 로그인된 Codex CLI가 없으면 임의 설치하지 말고 필요한 항목을 사용자에게 알린다.
 - 첫 실행 전에 Browser Harness 사용자 계정 설치와 Chrome 연결 검사가 진행된다고 사용자에게 알린다. Windows 런처는 공식 uv PowerShell 설치 스크립트, macOS 런처는 공식 `curl -LsSf https://astral.sh/uv/install.sh | sh` 흐름을 사용한다. 두 환경 모두 최신 `browser-harness` CLI와 Codex 스킬을 등록한 뒤 데몬 엔드포인트까지 확인한다.
 - Chrome이 원격 디버깅 권한을 요구하면 `chrome://inspect/#remote-debugging`에서 `Allow remote debugging for this browser instance`를 켜고 허용하도록 안내한 뒤 UI를 다시 실행한다. CAPTCHA·로그인과 마찬가지로 이 사용자 권한 단계를 우회하지 않는다.
 - UI의 조건 확인과 예시 생성은 별도 `read-only` Codex 실행이다. 조사 확정 후에만 네트워크가 허용된 조사 실행을 시작한다.
 - 조사 단계는 실제 JSONL 실행 이벤트와 산출물로 판정한다. 검색·검증·계산·보고서 검수 명령은 실행 중과 완료를 구분하고, `candidates.json → scored-candidates.json → influencer-report.html`이 유효하게 생성된 뒤에만 해당 단계를 완료 처리한다.
-- 첫 실행은 최대 5명을 반환한다. `5명 더 탐색하기`는 기존 채널명·URL을 제외하고 전체 조사 파이프라인을 순차 재실행하여 새 후보를 누적한다.
+- 확정 조사를 시작할 때 스킬 실행 루트의 `projects/<프로젝트 ID>/` 폴더 하나를 만든다. `project.json`, `candidates.json`, `scored-candidates.json`, `influencer-report.html`, `final-result.json`을 하위 배치 폴더 없이 이 폴더에 누적하고 UI 상단에 실제 경로를 표시한다.
+- 한 조사 묶음은 최대 5명을 반환한다. PASS가 `result_count`(최대 5)에 못 미치면 같은 프로젝트 폴더의 기존 후보를 읽고 채널 URL·이름 중복을 제외한 다음 묶음을 자동 실행한다. 새 고유 후보가 두 번 연속 없거나 안전 한도에 도달하면 부족 수와 이유를 표시하고 멈춘다.
+- `새 후보 더 탐색하기`도 선택한 프로젝트 폴더를 재사용한다. 이전 후보를 다시 조사하거나 재정렬해 새 결과처럼 내보내지 않고, 누적 원장·점수·HTML 보고서를 갱신한다.
+- 왼쪽 프로젝트 목록에서 무엇을 조사했는지 확인하고 저장된 결과를 다시 열 수 있다. 완료 시 외부 HTML로 강제 이동하지 않고 UI 결과 화면을 표시하며, HTML은 사용자가 `HTML 보고서 보기`를 눌렀을 때만 연다.
 - UI 실행 요청만 받았으면 채팅에서 별도 유튜버 조사를 동시에 시작하지 않는다.
 
 ## 1. 조건을 구조화한다
@@ -83,7 +86,7 @@ macOS:  /bin/bash "<이 스킬 폴더>/scripts/start_ui.sh"
 
 상품, 리뷰, 추천, 사용 상황, 브이로그, 타깃, 유료광고, 협찬, 신제품, 인접 카테고리, 경쟁 제품 조합을 여러 개 사용한다. 최종 목표 수의 최소 3배를 1차 후보로 수집한다. 후보가 중복되면 채널 URL 기준으로 합친다. 초기 후보 수집이 끝나면 후보 수와 주요 검색 축을 짧게 알린다.
 
-추가 배치 요청에 이미 표시한 채널 목록이 있으면 URL을 우선하고 채널명을 보조 키로 사용해 모두 제외한다. 이전 결과를 재정렬해 다시 내보내지 말고 새 검색 축으로 후보를 넓힌 뒤 직접 검증·계산·보고서 생성을 전부 다시 수행한다. 한 추가 배치도 최대 5명이다.
+추가 배치 요청에서는 프로젝트 폴더의 기존 `final-result.json`, `candidates.json`, `scored-candidates.json`을 먼저 읽는다. URL을 우선하고 채널명을 보조 키로 사용해 기존 채널을 모두 제외한다. 이전 결과를 재정렬해 다시 내보내지 말고 새 검색 축으로 후보를 넓힌 뒤 직접 검증한다. 새 원시 후보는 기존 `candidates.json`에 중복 없이 합치고, 누적 전체를 다시 계산해 `scored-candidates.json`과 `influencer-report.html`을 갱신한다. 한 추가 배치의 새 후보 응답은 최대 5명이다.
 
 ## 4. Browser Use로 직접 검증한다
 

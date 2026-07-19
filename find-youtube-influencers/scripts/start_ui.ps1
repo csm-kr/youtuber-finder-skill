@@ -14,8 +14,6 @@ if (-not (Test-Path -LiteralPath $launcher)) {
   throw "번들 UI 실행 파일을 찾지 못했습니다: $launcher"
 }
 
-if (-not $env:CODEX_UI_WORKSPACE) {
-  $env:CODEX_UI_WORKSPACE = (Get-Location).Path
-}
+$env:CODEX_UI_WORKSPACE = $skillRoot
 
 & $launcher -Port $Port -NoBrowser:$NoBrowser -SkipBrowserSetup:$SkipBrowserSetup

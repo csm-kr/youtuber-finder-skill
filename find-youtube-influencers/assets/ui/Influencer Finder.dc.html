@@ -20,6 +20,11 @@ button,input,textarea{font-family:inherit;}
 @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){*{animation-duration:0.01ms !important;transition-duration:0.01ms !important;}}
 ::placeholder{color:#909090;}
+.app-shell{display:flex;min-height:calc(100vh - 52px);}
+.project-sidebar{width:264px;flex:0 0 264px;border-right:1px solid #e5e5e5;background:#f3f2ed;padding:20px 14px;overflow:auto;}
+.app-content{min-width:0;flex:1;}
+.project-path-bar{margin:16px 20px 0;padding:10px 14px;border:1px solid #dfe3dc;border-radius:12px;background:#ffffff;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+@media(max-width:760px){.app-shell{display:block}.project-sidebar{width:auto;max-height:230px;border-right:0;border-bottom:1px solid #e5e5e5;padding:14px}.project-path-bar{margin:12px 12px 0}.project-sidebar-list{display:flex;gap:8px;overflow-x:auto}.project-sidebar-item{min-width:220px}}
 </style>
 </helmet>
 <div style="min-height:100vh;background:#f9f9f9;">
@@ -29,6 +34,33 @@ button,input,textarea{font-family:inherit;}
   <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;background:{{serverBadgeBg}};color:{{serverBadgeFg}};font-size:11.5px;font-weight:800;"><span aria-hidden="true" style="width:7px;height:7px;border-radius:999px;background:{{serverDot}};"></span>{{serverBadge}}</span>
 </header>
 <div aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">{{announce}}</div>
+<div class="app-shell">
+<aside class="project-sidebar" aria-label="저장된 조사 프로젝트">
+  <div style="display:flex;align-items:center;gap:8px;">
+    <div><div style="font-size:10.5px;font-weight:900;letter-spacing:0.12em;color:#137333;">WORKSPACE</div><div style="font-size:18px;font-weight:900;margin-top:5px;">내 조사</div></div>
+    <button type="button" onClick="{{newResearch}}" aria-label="새 조사 만들기" style="margin-left:auto;width:34px;height:34px;border:1px solid #d5d8d2;border-radius:10px;background:#ffffff;color:#0f5132;font-size:24px;line-height:1;cursor:pointer;">＋</button>
+  </div>
+  <div style="font-size:10.5px;line-height:1.5;color:#6b6f68;margin-top:10px;overflow-wrap:anywhere;">{{projectsPath}}</div>
+  <div class="project-sidebar-list" style="display:flex;flex-direction:column;gap:9px;margin-top:16px;">
+    <sc-for list="{{projectRows}}" as="project" hint-placeholder-count="0">
+      <button class="project-sidebar-item" type="button" onClick="{{project.open}}" aria-current="{{project.current}}" style="width:100%;text-align:left;border:1.5px solid {{project.border}};background:{{project.bg}};border-radius:14px;padding:13px 14px;cursor:pointer;box-shadow:{{project.shadow}};">
+        <div style="display:flex;align-items:center;gap:8px;"><span style="font-size:14px;font-weight:900;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{project.title}}</span><span style="margin-left:auto;font-size:10px;font-weight:900;color:{{project.statusFg}};">{{project.statusLabel}}</span></div>
+        <div style="font-size:11px;color:#6b6f68;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{project.id}}</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:9px;font-size:11.5px;"><strong style="color:#137333;">PASS {{project.passCount}}/{{project.targetCount}}</strong><span style="color:#6b6f68;">후보 {{project.candidateCount}}명</span></div>
+      </button>
+    </sc-for>
+  </div>
+  <sc-if value="{{noProjects}}" hint-placeholder-val="{{ true }}"><div style="margin-top:18px;padding:14px;border:1px dashed #c9ccc5;border-radius:12px;color:#6b6f68;font-size:12.5px;line-height:1.6;">첫 조사를 실행하면 여기에 프로젝트가 저장됩니다.</div></sc-if>
+</aside>
+<div class="app-content">
+<sc-if value="{{hasActiveProject}}" hint-placeholder-val="{{ false }}">
+  <div class="project-path-bar">
+    <span style="font-size:11px;font-weight:900;color:#137333;letter-spacing:0.06em;">현재 프로젝트</span>
+    <code style="font-size:11.5px;color:#4d4d4d;overflow-wrap:anywhere;">{{activeProjectPath}}</code>
+    <span style="margin-left:auto;font-size:12px;font-weight:800;color:#137333;">PASS {{activePassCount}}/{{activeTargetCount}}</span>
+    <sc-if value="{{reportAvailable}}" hint-placeholder-val="{{ false }}"><a href="{{reportUrl}}" target="_blank" rel="noopener" style="font-size:12px;font-weight:800;">HTML 보고서 보기</a></sc-if>
+  </div>
+</sc-if>
 
 <sc-if value="{{isCompose}}" hint-placeholder-val="{{ true }}">
 <main data-screen-label="조건 입력" style="max-width:920px;margin:0 auto;padding:48px 20px 140px;">
@@ -183,6 +215,7 @@ button,input,textarea{font-family:inherit;}
     <h2 style="font-size:21px;font-weight:800;letter-spacing:-0.02em;margin:0;">결과 탐색</h2>
     <p style="font-size:13.5px;color:#606060;line-height:1.6;margin:5px 0 0;">후보를 누르면 우측 상세 패널에서 추천 근거와 최근 영상 표본을 확인할 수 있습니다.</p>
   </div>
+  <sc-if value="{{hasAutoStopReason}}" hint-placeholder-val="{{ false }}"><div role="status" style="margin-top:14px;padding:11px 14px;border:1px solid #f0cf85;border-radius:12px;background:#fff0cf;color:#8a4f00;font-size:12.5px;line-height:1.65;">{{autoStopReason}}</div></sc-if>
 
   <sc-if value="{{isExplore}}" hint-placeholder-val="{{ true }}">
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:18px;">
@@ -400,6 +433,8 @@ button,input,textarea{font-family:inherit;}
   </sc-if>
 </main>
 </sc-if>
+</div>
+</div>
 
 <sc-if value="{{toastOpen}}" hint-placeholder-val="{{ false }}">
   <div style="position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0f0f0f;color:#ffffff;border-radius:999px;padding:11px 12px 11px 20px;display:flex;align-items:center;gap:12px;font-size:13.5px;z-index:60;animation:toastIn 0.2s ease;box-shadow:0 10px 30px rgba(0,0,0,0.25);">
@@ -423,6 +458,7 @@ class Component extends DCLogic {
     sel:null, tab:'요약', review:null, criteriaConfirmed:false, criteriaExpanded:false, progressEvidence:{},pipelineAudit:null,lastAddedCount:0,
     liveCliLines:[], runStatus:'idle', runError:null, dynamicCandidates:null, reportPath:null,
     resultSummary:'', checkedAt:null, serverStatus:'checking', codexVersion:null,
+    projects:[],projectsPath:'find-youtube-influencers/projects',projectsStatus:'loading',projectError:null,autoStopReason:null,
     exampleRunId:null, exampleStatus:'idle', exampleCliLines:[], exampleError:null, exampleNote:null,
     criteriaRunId:null, criteriaStatus:'idle', criteriaCliLines:[], criteriaError:null, autoReviewAfterExample:false,
     w:(typeof window!=='undefined'?window.innerWidth:1280), announce:'' };
@@ -432,6 +468,7 @@ class Component extends DCLogic {
     window.addEventListener('resize', this._rs);
     if (this.props.preloadExample ?? true) this.setState({input:this.EXQ[0].q});
     this.checkServer();
+    this.loadProjects();
   }
   componentWillUnmount(){
     window.removeEventListener('resize', this._rs);
@@ -454,6 +491,44 @@ class Component extends DCLogic {
     } catch (_) {
       this.setState({serverStatus:'offline', codexVersion:null});
     }
+  };
+
+  loadProjects = async () => {
+    try {
+      const res=await fetch('/api/projects',{cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data.error||'프로젝트 목록을 읽지 못했습니다.');
+      this.setState({projects:Array.isArray(data.projects)?data.projects:[],projectsPath:data.projectsPath||'find-youtube-influencers/projects',projectsStatus:'ready',projectError:null});
+    } catch(error) {
+      this.setState({projectsStatus:'failed',projectError:error.message});
+    }
+  };
+
+  openProject = async (projectId) => {
+    if(!projectId) return;
+    try {
+      const res=await fetch('/api/projects/'+encodeURIComponent(projectId),{cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data.error||'프로젝트를 열지 못했습니다.');
+      const project=data.project||{};
+      const result=data.result||{};
+      const candidates=(Array.isArray(result.candidates)?result.candidates:[]).map((c,i)=>this.normalizeCandidate(c,i,1));
+      const batchNumber=Math.max(1,Array.isArray(project.executions)?project.executions.length:1);
+      const run={runId:null,projectId:project.project_id,projectPath:project.project_path,reportUrl:project.report_url,
+        reportAvailable:Boolean(project.report_available),criteria:project.criteria||{},tokens:this.criteriaTokens(project.criteria||{}),rawQuery:project.query||'',
+        confirmationMessage:'저장된 프로젝트 결과를 불러왔습니다.',isExpansion:batchNumber>1,batchNumber,noProgressStreak:0,autoExpansion:false};
+      this.setState({run,screen:'results',mode:'explore',dynamicCandidates:candidates,reportPath:project.report_url||result.report_path||null,
+        resultSummary:result.summary||'',checkedAt:result.checked_at||null,runStatus:'completed',runError:null,statusFilter:null,sel:null,
+        autoStopReason:null,input:project.query||this.state.input,announce:project.title+' 프로젝트를 열었습니다.'});
+    } catch(error) {
+      this.setState({projectError:error.message,announce:'프로젝트를 열지 못했습니다: '+error.message});
+    }
+  };
+
+  newResearch = () => {
+    this.setState({screen:'compose',mode:'explore',run:null,dynamicCandidates:null,reportPath:null,resultSummary:'',checkedAt:null,
+      review:null,criteriaConfirmed:false,criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,runStatus:'idle',runError:null,
+      statusFilter:null,sel:null,autoStopReason:null,announce:'새 조사를 입력해 주세요.'},()=>this.focusInput());
   };
 
   // ---------- number utils ----------
@@ -1023,16 +1098,29 @@ class Component extends DCLogic {
           next.dynamicCandidates=incoming.map((c,i)=>Object.assign({},c,{rank:i+1}));
           next.lastAddedCount=incoming.length;
         }
-        next.reportPath=event.result.report_path||null;
+        next.reportPath=event.report_url||event.result.report_path||s.reportPath||null;
+        if(event.project_id||event.project_path||event.report_url) next.run=Object.assign({},s.run||{}, {
+          projectId:event.project_id||(s.run&&s.run.projectId)||null,
+          projectPath:event.project_path||(s.run&&s.run.projectPath)||null,
+          reportUrl:event.report_url||(s.run&&s.run.reportUrl)||null,
+          reportAvailable:true
+        });
         next.resultSummary=(s.run&&s.run.isExpansion&&s.resultSummary)?(s.resultSummary+'\n추가 조사: '+(event.result.summary||'')):(event.result.summary||'');
         next.checkedAt=event.result.checked_at||null;
       }
       if (event.type==='server.completed') {
         next.runStatus='completed';
-        next.announce=s.run&&s.run.isExpansion?'추가 조사가 완료되었습니다. 새 후보를 포함한 결과를 확인할 수 있습니다.':'Codex CLI 조사가 완료되었습니다. 결과를 확인할 수 있습니다.';
+        const noProgressStreak=s.lastAddedCount===0?Number((s.run&&s.run.noProgressStreak)||0)+1:0;
+        next.run=Object.assign({},next.run||s.run||{},{noProgressStreak,reportAvailable:true});
+        next.announce='현재 조사 묶음이 완료되었습니다. PASS 목표를 확인하고 있습니다.';
       } else if (event.type==='server.failed'||event.type==='turn.failed'||event.type==='error') {
-        next.runStatus='failed'; next.runError=event.message||event.error||'Codex CLI 실행에 실패했습니다.';
-        next.announce='조사 실행에 실패했습니다. 화면의 오류 내용을 확인해 주세요.';
+        const message=event.message||event.error||'Codex CLI 실행에 실패했습니다.';
+        if(s.run&&s.run.autoExpansion&&Array.isArray(s.dynamicCandidates)) {
+          next.runStatus='completed';next.screen='results';next.autoStopReason='자동 추가 조사를 계속하지 못했습니다: '+message;
+          next.announce='기존 결과를 유지하고 결과 화면으로 이동했습니다.';
+        } else {
+          next.runStatus='failed';next.runError=message;next.announce='조사 실행에 실패했습니다. 화면의 오류 내용을 확인해 주세요.';
+        }
       } else if (event.type==='server.cancelled') {
         next.runStatus='cancelled'; next.runError='조사가 중지되었습니다.';
       }
@@ -1041,7 +1129,32 @@ class Component extends DCLogic {
       if (['server.completed','server.failed','server.cancelled'].includes(event.type) && this._eventSource) {
         this._eventSource.close(); this._eventSource=null;
       }
+      if(event.type==='server.completed') {
+        this.loadProjects();
+        this.continueUntilPassTarget();
+      }
     });
+  };
+
+  continueUntilPassTarget = () => {
+    const run=this.state.run;
+    const candidates=Array.isArray(this.state.dynamicCandidates)?this.state.dynamicCandidates:[];
+    if(!run) return;
+    const target=Math.min(5,Math.max(1,Number(run.targetPassCount||(run.criteria&&run.criteria.result_count)||5)));
+    const passCount=candidates.filter(candidate=>candidate.status==='PASS').length;
+    const maxBatches=10;
+    if(passCount>=target) {
+      this.setState({screen:'results',mode:'explore',autoStopReason:null,announce:'PASS '+passCount+'명으로 목표를 충족해 결과 화면으로 이동했습니다.'});
+      return;
+    }
+    if(Number(run.batchNumber||1)>=maxBatches||Number(run.noProgressStreak||0)>=2) {
+      const reason=Number(run.noProgressStreak||0)>=2
+        ? '새 중복 제거 후보가 두 번 연속 나오지 않아 자동 조사를 멈췄습니다.'
+        : '안전 한도인 '+maxBatches+'개 조사 묶음에 도달해 자동 조사를 멈췄습니다.';
+      this.setState({screen:'results',mode:'explore',autoStopReason:'PASS '+passCount+'/'+target+' · '+reason,announce:reason+' 저장된 결과를 표시합니다.'});
+      return;
+    }
+    this.exploreMore(true);
   };
 
   openRunStream(runId,eventsUrl){
@@ -1064,42 +1177,48 @@ class Component extends DCLogic {
     const criteria = this.state.review&&this.state.review.criteria;
     if (!criteria) { this.reviewCriteria(); return; }
     const run = { runId:null, criteria, tokens:this.criteriaTokens(criteria), rawQuery:this.state.input,
-      confirmationMessage:this.state.review.message||'',isExpansion:false,batchNumber:1 };
+      confirmationMessage:this.state.review.message||'',isExpansion:false,batchNumber:1,targetPassCount:Math.min(5,Math.max(1,Number(criteria.result_count||5))),
+      noProgressStreak:0,autoExpansion:false,projectId:null,projectPath:null,reportUrl:null,reportAvailable:false };
     this.setState({run,screen:'progress',criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,liveCliLines:[],runStatus:'starting',runError:null,
-      dynamicCandidates:null,reportPath:null,resultSummary:'',checkedAt:null,sel:null,statusFilter:null,lastAddedCount:0,
+      dynamicCandidates:null,reportPath:null,resultSummary:'',checkedAt:null,sel:null,statusFilter:null,lastAddedCount:0,autoStopReason:null,
       announce:'로컬 실행 서버에 Codex CLI 조사를 요청하고 있습니다.'});
     try {
       const res=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:this.state.input,criteria})});
       const data=await res.json();
       if (!res.ok) throw new Error(data.error||'로컬 실행 서버가 조사를 시작하지 못했습니다.');
       run.runId=data.runId;
-      this.setState({run:Object.assign({},run,{runId:data.runId}),runStatus:'running',announce:'Codex CLI 조사를 시작했습니다.'});
+      this.setState({run:Object.assign({},run,{runId:data.runId,projectId:data.projectId,projectPath:data.projectPath,reportUrl:data.reportUrl}),runStatus:'running',
+        announce:'프로젝트 폴더를 만들고 Codex CLI 조사를 시작했습니다.'});
+      this.loadProjects();
       this.openRunStream(data.runId,data.eventsUrl);
     } catch (error) {
       this.setState({runStatus:'failed',runError:error.message,announce:'Codex CLI 조사를 시작하지 못했습니다.'});
     }
   };
 
-  exploreMore = async () => {
+  exploreMore = async (automatic=false) => {
     const currentRun=this.state.run;
     const existing=Array.isArray(this.state.dynamicCandidates)?this.state.dynamicCandidates:[];
-    if (!currentRun||!existing.length||this.state.runStatus!=='completed'||this.state.serverStatus!=='online') return;
+    if (!currentRun||!currentRun.projectId||this.state.runStatus!=='completed'||this.state.serverStatus!=='online') return;
     const batchNumber=Math.max(2,Number(currentRun.batchNumber||1)+1);
-    const run=Object.assign({},currentRun,{runId:null,isExpansion:true,batchNumber});
-    const excludeChannels=existing.map(c=>({name:c.name||'',url:c.url||''}));
+    const run=Object.assign({},currentRun,{runId:null,isExpansion:true,batchNumber,autoExpansion:Boolean(automatic)});
     this.setState({run,screen:'progress',criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,liveCliLines:[],runStatus:'starting',runError:null,
-      reportPath:null,sel:null,statusFilter:null,lastAddedCount:0,
-      announce:'기존 '+existing.length+'명을 제외하고 새 후보 최대 5명의 추가 조사를 요청하고 있습니다.'});
+      sel:null,statusFilter:null,lastAddedCount:0,
+      announce:(automatic?'PASS 목표 달성을 위해 자동으로 ':'')+'프로젝트의 기존 '+existing.length+'명을 제외하고 새 후보를 조사하고 있습니다.'});
     try {
       const res=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-        query:run.rawQuery,criteria:run.criteria,is_expansion:true,batch_number:batchNumber,exclude_channels:excludeChannels
+        query:run.rawQuery,criteria:run.criteria,is_expansion:true,batch_number:batchNumber,project_id:run.projectId
       })});
       const data=await res.json();
       if (!res.ok) throw new Error(data.error||'추가 조사를 시작하지 못했습니다.');
-      this.setState({run:Object.assign({},run,{runId:data.runId}),runStatus:'running',announce:'기존 후보를 제외한 Codex CLI 추가 조사를 시작했습니다.'});
+      this.setState({run:Object.assign({},run,{runId:data.runId,projectPath:data.projectPath||run.projectPath,reportUrl:data.reportUrl||run.reportUrl}),runStatus:'running',
+        announce:'같은 프로젝트 폴더에서 기존 후보를 재사용하는 추가 조사를 시작했습니다.'});
+      this.loadProjects();
       this.openRunStream(data.runId,data.eventsUrl);
     } catch (error) {
-      this.setState({run:currentRun,screen:'results',runStatus:'completed',runError:null,announce:'추가 조사를 시작하지 못했습니다: '+error.message});
+      this.setState({run:currentRun,screen:'results',runStatus:'completed',runError:null,
+        autoStopReason:(automatic?'자동 ':'')+'추가 조사를 시작하지 못했습니다: '+error.message,
+        announce:'기존 결과를 유지했습니다. 추가 조사를 시작하지 못했습니다: '+error.message});
     }
   };
 
@@ -1230,7 +1349,7 @@ class Component extends DCLogic {
     const showPrimaryAction = !showCriteriaReview || S.criteriaConfirmed;
     const reviewMessage = S.review ? S.review.message : '';
     const reviewNotes = S.review&&Array.isArray(S.review.assumptions)?[...S.review.assumptions]:[];
-    if (S.review && !reviewNotes.some(note=>/최대 5명|봇 탐지|자동화/.test(note))) reviewNotes.push('한 번의 조사 결과는 최대 5명입니다. YouTube의 자동화·봇 탐지로 인한 차단 위험을 줄이기 위한 제한이며, 완료 후 기존 후보를 제외한 다음 5명을 별도로 탐색할 수 있습니다.');
+    if (S.review && !reviewNotes.some(note=>/최대 5명|봇 탐지|자동화/.test(note))) reviewNotes.push('한 번의 조사 묶음은 최대 5명입니다. PASS가 목표 인원에 못 미치면 같은 프로젝트 폴더에서 기존 후보를 제외하고 다음 묶음을 자동 조사합니다.');
 
     // ----- run pills -----
     const runTokens = S.run ? S.run.tokens : [];
@@ -1282,7 +1401,7 @@ class Component extends DCLogic {
       {key:'scoring',name:'계산·분류 결과 저장', detail:'유효한 scored-candidates.json 파일 생성을 확인합니다.'},
       {key:'reporting',name:'HTML 보고서 생성', detail:'유효한 influencer-report.html 파일 생성을 확인합니다.'},
       {key:'reportQa',name:'보고서 브라우저 검수', detail:'생성된 보고서를 Browser Harness로 실제 확인한 뒤 체크됩니다.'},
-      {key:'result',name:'결과 정리', detail:(S.run.isExpansion?'기존 후보를 제외한 새 후보 최대 5명':'검증 후보 중 최대 5명')+'의 상세 데이터를 UI로 수신'} ] : [];
+      {key:'result',name:'결과 정리', detail:'같은 프로젝트에 누적하고 PASS '+counts.PASS+'/'+Math.min(5,Math.max(1,Number(S.run.targetPassCount||(S.run.criteria&&S.run.criteria.result_count)||5)))+' 목표를 확인합니다.'} ] : [];
     const progressSteps = progressBase.map(st=>{ const status=(S.progressEvidence&&S.progressEvidence[st.key])||'pending'; const done=status==='completed', active=status==='active'; return Object.assign({},st,{
       icon:done?'✓':(active?'…':'·'), iconBg:done?'#e6f4ea':(active?'#fff0cf':'#f2f2f2'), iconFg:done?'#137333':(active?'#8a4f00':'#909090'),
       statusLabel:done?'완료':(active?'진행 중':'대기'), statusFg:done?'#137333':(active?'#8a4f00':'#909090')}); });
@@ -1296,7 +1415,7 @@ class Component extends DCLogic {
     const audit=S.pipelineAudit;
     const hasPipelineAudit=!!audit;
     const pipelineAuditText=audit?(audit.ordered?'실행 순서 확인: candidates.json → scored-candidates.json → influencer-report.html 순서로 생성되었습니다.':'주의: candidates.json → scored-candidates.json → influencer-report.html 생성 순서를 완전히 확인하지 못했습니다. CLI 로그에서 누락 단계를 확인해 주세요.') : '';
-    const showExploreMore=Array.isArray(S.dynamicCandidates)&&S.dynamicCandidates.length>0&&S.runStatus==='completed';
+    const showExploreMore=Array.isArray(S.dynamicCandidates)&&S.run&&S.run.projectId&&S.runStatus==='completed';
     const exploreMoreDisabled=S.serverStatus!=='online';
     const serverBadge = S.serverStatus==='online' ? ('Codex 연결됨'+(S.codexVersion?' · '+S.codexVersion.replace(/^codex-cli\s*/,'') : '')) : (S.serverStatus==='checking'?'Codex 확인 중':'서버 연결 필요');
     const serverBadgeBg = S.serverStatus==='online'?'#e6f4ea':(S.serverStatus==='checking'?'#fff0cf':'#fde5e1');
@@ -1317,12 +1436,27 @@ class Component extends DCLogic {
     const tocDefs = [['rp-title','보고서 개요'],['rp-criteria','조사 기준'],['rp-kpi','조사 규모'],['rp-conclusion','결론'],['rp-glance','후보 한눈에 보기'],['rp-pass','PASS 상세 분석'],['rp-near','NEAR MATCH'],['rp-fail','FAIL / UNVERIFIED'],['rp-top','가장 추천하는 채널'],['rp-dropout','주요 탈락 원인'],['rp-next','다음 행동'],['rp-method','방법론 · 한계']];
     const tocItems = tocDefs.map(d=>({label:d[1], go:()=>this.scrollToSection(d[0])}));
     const runProduct = S.run ? (S.run.criteria.product || S.run.criteria.category || '유튜버') : '유튜버';
+    const activeProjectId=S.run&&S.run.projectId;
+    const activeTargetCount=Math.min(5,Math.max(1,Number((S.run&&S.run.targetPassCount)||(S.run&&S.run.criteria&&S.run.criteria.result_count)||5)));
+    const projectRows=(Array.isArray(S.projects)?S.projects:[]).map(project=>{
+      const current=project.project_id===activeProjectId;
+      const running=project.status==='running';
+      const target=Math.min(5,Math.max(1,Number(project.target_pass_count||5)));
+      const pass=Number(project.pass_count||0);
+      return {id:project.project_id,title:project.title||'유튜버 조사',passCount:pass,targetCount:target,candidateCount:Number(project.candidate_count||0),
+        current,open:()=>this.openProject(project.project_id),border:current?'#0f5132':'#dfe1dc',bg:current?'#ffffff':'rgba(255,255,255,0.72)',
+        shadow:current?'0 8px 22px rgba(15,81,50,0.10)':'none',statusLabel:running?'조사 중':(pass>=target?'완료':'저장됨'),statusFg:running?'#8a4f00':'#137333'};
+    });
+    const reportUrl=(S.run&&S.run.reportUrl)||S.reportPath||'';
 
     return {
       announce:S.announce,
       isCompose:S.screen==='compose', isProgress:S.screen==='progress', isResults:S.screen==='results',
       isMobile, isDesktop,
       serverBadge, serverBadgeBg, serverBadgeFg, serverDot,
+      projectRows,noProjects:projectRows.length===0,newResearch:this.newResearch,projectsPath:S.projectsPath||'find-youtube-influencers/projects',
+      hasActiveProject:!!(S.run&&S.run.projectId),activeProjectPath:(S.run&&S.run.projectPath)||'',activePassCount:counts.PASS,activeTargetCount,
+      reportAvailable:!!(S.run&&S.run.reportAvailable&&reportUrl),reportUrl,
       // composer
       inputRef:this.inputRef, inputValue:S.input, examples, generateExample:this.generateExample,
       exampleDisabled, exampleButtonLabel:exampleBusy?'Codex가 다른 예 만드는 중…':(!serverReady?'로컬 Codex 연결 필요':'다른 예 만들기 · Codex'),
@@ -1366,11 +1500,12 @@ class Component extends DCLogic {
       goExplore:set({mode:'explore'}), goReport:set({mode:'report'}),
       exploreTabBg:S.mode==='explore'?'#ffffff':'transparent', exploreTabFg:S.mode==='explore'?'#0f0f0f':'#606060',
       reportTabBg:S.mode==='report'?'#ffffff':'transparent', reportTabFg:S.mode==='report'?'#0f0f0f':'#606060',
-      restartResearch:()=>{ this.setState({screen:'compose', input:(S.run&&S.run.rawQuery)||S.input, review:null, criteriaConfirmed:false, announce:'요청을 복제해 새 조사를 준비합니다. 기존 실행 결과는 유지됩니다.'}); },
+      restartResearch:()=>{ this.setState({screen:'compose',run:null,dynamicCandidates:null,reportPath:null,input:(S.run&&S.run.rawQuery)||S.input,review:null,criteriaConfirmed:false,autoStopReason:null,announce:'요청을 복제해 새 프로젝트 조사를 준비합니다. 기존 프로젝트 결과는 유지됩니다.'}); },
       kpis, hasFilters:activeFilters.length>0, activeFilters, candidateRows:rows,
-      showExploreMore,exploreMore:this.exploreMore,exploreMoreDisabled,
-      exploreMoreLabel:exploreMoreDisabled?'로컬 Codex 연결 필요':'5명 더 탐색하기',
-      exploreMoreHelp:'현재 '+cands.length+'명 · 기존 채널을 제외하고 새 후보를 한 번에 최대 5명씩 추가합니다. YouTube 봇 탐지 위험을 줄이기 위해 조사는 순차 실행됩니다.',
+      showExploreMore,exploreMore:()=>this.exploreMore(false),exploreMoreDisabled,
+      exploreMoreLabel:exploreMoreDisabled?'로컬 Codex 연결 필요':'새 후보 더 탐색하기',
+      exploreMoreHelp:'현재 PASS '+counts.PASS+'/'+activeTargetCount+' · 같은 프로젝트 폴더의 기존 후보를 재사용하고 중복 채널을 제외해 최대 5명을 순차 추가합니다.',
+      hasAutoStopReason:!!S.autoStopReason,autoStopReason:S.autoStopReason||'',
       exploreMoreBorder:exploreMoreDisabled?'#d9d9d9':'#065fd4',exploreMoreBg:exploreMoreDisabled?'#f2f2f2':'#e8f0fe',exploreMoreFg:exploreMoreDisabled?'#909090':'#065fd4',exploreMoreCursor:exploreMoreDisabled?'not-allowed':'pointer',
       // drawer
       drawerOpen:!!det, drawerW:isMobile?'100vw':'640px', closeDrawer:set({sel:null}),

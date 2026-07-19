@@ -9,8 +9,6 @@ if [[ ! -f "$launcher" ]]; then
   exit 1
 fi
 
-if [[ -z "${CODEX_UI_WORKSPACE:-}" ]]; then
-  export CODEX_UI_WORKSPACE="$(pwd -P)"
-fi
+export CODEX_UI_WORKSPACE="${skill_root}"
 
 exec /bin/bash "$launcher" "$@"
