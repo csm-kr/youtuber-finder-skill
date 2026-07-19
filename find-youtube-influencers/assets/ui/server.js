@@ -286,6 +286,25 @@ function scoredFailureSummary(candidate) {
   return messages.length ? messages.join(' / ') : null;
 }
 
+function advertisingExperienceLabel(status, sponsoredVerified) {
+  const normalized = String(status || '').trim().toUpperCase();
+  if (normalized === 'VERIFIED_PAID') return '유료광고 확인';
+  if (normalized === 'VERIFIED_IN_KIND') return '제품 제공 확인';
+  if (normalized === 'VERIFIED_COMMERCIAL') return '상업 관계 확인';
+  if (normalized === 'LIKELY_COMMERCIAL') return '수동 검토 필요';
+  if (normalized === 'NO_PUBLIC_EVIDENCE') return '근거없음';
+  if (normalized === 'UNVERIFIED') return '확인 불가';
+  if (sponsoredVerified === true) return '광고·협찬 확인';
+  if (sponsoredVerified === false) return '근거없음';
+  return '확인 불가';
+}
+
+function videoAdvertisingLabel(video) {
+  const supplied = String(video.ad_label || '').trim();
+  if (supplied) return supplied;
+  return advertisingExperienceLabel(video.advertising_experience_status, video.sponsored);
+}
+
 function scoredCandidateToUi(candidate, index) {
   const selectedVideos = Array.isArray(candidate.selected_videos) && candidate.selected_videos.length
     ? candidate.selected_videos
@@ -299,11 +318,10 @@ function scoredCandidateToUi(candidate, index) {
   const stableKey = String(channelUrl || channelName || index + 1);
   const stableId = candidate.id || `scored-${crypto.createHash('sha1').update(stableKey).digest('hex').slice(0, 12)}`;
   let advertisingExperience = candidate.advertising_experience || null;
-  if (!advertisingExperience) {
-    if (candidate.sponsored_content_verified === true) advertisingExperience = '있음';
-    else if (candidate.sponsored_content_verified === false) advertisingExperience = '없음';
-    else advertisingExperience = '확인되지 않음';
-  }
+  if (!advertisingExperience) advertisingExperience = advertisingExperienceLabel(
+    candidate.advertising_experience_status,
+    candidate.sponsored_content_verified
+  );
   return {
     id: stableId,
     name: channelName,
@@ -336,7 +354,7 @@ function scoredCandidateToUi(candidate, index) {
       views: video.views == null ? null : video.views,
       comments: video.comments == null ? null : video.comments,
       url: video.url || null,
-      ad_label: video.ad_label || (video.sponsored === true ? '유료광고·협찬' : (video.sponsored === false ? '광고 아님' : '확인 불가'))
+      ad_label: videoAdvertisingLabel(video)
     }))
   };
 }
@@ -1446,6 +1464,8 @@ if (require.main === module) {
 module.exports = {
   server,
   candidateArray,
+  advertisingExperienceLabel,
+  videoAdvertisingLabel,
   scoredCandidateToUi,
   scoredPayloadToUiResult,
   mergeCandidates,

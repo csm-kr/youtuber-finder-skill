@@ -114,8 +114,14 @@ def video_rows(candidate: dict[str, Any]) -> str:
             continue
         sponsored = video.get("sponsored")
         ad_status = str(video.get("advertising_experience_status") or "")
-        if sponsored is True or ad_status.startswith("VERIFIED_"):
-            ad_label = "광고 확인"
+        if ad_status == "VERIFIED_PAID":
+            ad_label = "유료광고 확인"
+        elif ad_status == "VERIFIED_IN_KIND":
+            ad_label = "제품 제공 확인"
+        elif ad_status == "VERIFIED_COMMERCIAL":
+            ad_label = "상업 관계 확인"
+        elif sponsored is True:
+            ad_label = "광고·협찬 확인"
         elif sponsored is False or ad_status == "NO_PUBLIC_EVIDENCE":
             ad_label = "근거없음"
         elif ad_status == "LIKELY_COMMERCIAL":
