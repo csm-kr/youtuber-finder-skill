@@ -101,7 +101,9 @@ function publicRun(job) {
     status: job.status,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt || null,
+    batchNumber: job.batchNumber || 1,
     targetPassCount: Math.max(1, Number(job.targetPassCount || 5)),
+    baselineCandidateCount: job.baselineCandidateCount || 0,
     exitCode: job.exitCode,
     error: job.error || null,
     result: job.result || job.partialResult || null
@@ -992,6 +994,7 @@ function startCodexRun(query, criteria, options = {}) {
     isExpansion: Boolean(options.isExpansion),
     batchNumber: Math.max(1, Number(options.batchNumber || 1)),
     targetPassCount,
+    baselineCandidateCount: storedExclusions.length,
     pipelineStageStatus: new Map(),
     backgroundBrowser,
     browserEnv,
@@ -1020,6 +1023,9 @@ function startCodexRun(query, criteria, options = {}) {
     type: 'server.started',
     source: 'server',
     run_id: id,
+    started_at: job.startedAt,
+    batch_number: job.batchNumber,
+    baseline_candidate_count: job.baselineCandidateCount,
     target_pass_count: job.targetPassCount,
     project_id: projectId,
     project_path: projectDir,
@@ -1426,7 +1432,9 @@ const server = http.createServer(async (req, res) => {
         projectId: job.projectId,
         projectPath: job.projectDir,
         reportUrl: job.reportUrl,
-        targetPassCount: job.targetPassCount
+        startedAt: job.startedAt,
+        targetPassCount: job.targetPassCount,
+        baselineCandidateCount: job.baselineCandidateCount
       });
     } catch (error) {
       return json(res, error.statusCode || 400, { error: error.message, activeRunId: error.activeRunId || null });

@@ -6,11 +6,12 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { buildPrompt, publicRun, updateProjectExecution, updateProjectLiveCounts } = require('./server');
+const { estimateProgress } = require('./progress-estimate');
 
 test('initial research action does not reference expansion-only state', () => {
   const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
   const uiSource = fs.readFileSync(uiPath, 'utf8');
-  const initialHandler = uiSource.match(/startResearchRun = async \(\) => \{([\s\S]*?)\n  \};\n\n  exploreMore/);
+  const initialHandler = uiSource.match(/startResearchRun = async \(\) => \{([\s\S]*?)\r?\n  \};\r?\n\r?\n  exploreMore/);
 
   assert.ok(initialHandler, 'initial research handler should exist');
   assert.doesNotMatch(initialHandler[1], /\bautomatic\b/);
@@ -38,10 +39,51 @@ test('public run exposes the cumulative PASS target', () => {
     id: 'run-1',
     status: 'running',
     startedAt: '2026-07-20T00:00:00.000Z',
-    targetPassCount: 7
+    batchNumber: 3,
+    targetPassCount: 7,
+    baselineCandidateCount: 10
   });
 
   assert.equal(payload.targetPassCount, 7);
+  assert.equal(payload.startedAt, '2026-07-20T00:00:00.000Z');
+  assert.equal(payload.batchNumber, 3);
+  assert.equal(payload.baselineCandidateCount, 10);
+});
+
+test('progress estimate reports elapsed time and a positive remaining estimate', () => {
+  const steps = [
+    { key: 'connection', name: 'Codex CLI 연결' },
+    { key: 'criteria', name: '확정 기준 전달' },
+    { key: 'discovery', name: '공개 웹 후보 검색' },
+    { key: 'verification', name: 'YouTube 직접 검증' }
+  ];
+  const result = estimateProgress({
+    steps,
+    statuses: { connection: 'completed', criteria: 'completed', discovery: 'completed', verification: 'active' },
+    candidateCount: 2,
+    runStatus: 'running',
+    startedAt: '2026-07-20T00:00:00.000Z',
+    now: Date.parse('2026-07-20T00:10:00.000Z')
+  });
+
+  assert.equal(result.phaseLabel, 'YouTube 직접 검증');
+  assert.ok(result.progress > 15 && result.progress < 100);
+  assert.ok(result.remainingMs > 0);
+  assert.match(result.timeLabel, /경과 10분 0초 · 예상 약 .* 남음/);
+});
+
+test('completed progress reports exact elapsed duration', () => {
+  const result = estimateProgress({
+    steps: [{ key: 'result', name: '결과 정리' }],
+    statuses: { result: 'completed' },
+    runStatus: 'completed',
+    startedAt: '2026-07-20T00:00:00.000Z',
+    finishedAt: '2026-07-20T00:23:00.000Z'
+  });
+
+  assert.equal(result.progress, 100);
+  assert.equal(result.remainingMs, 0);
+  assert.equal(result.timeLabel, '23분 0초 소요');
 });
 
 test('project updates preserve the active run cumulative PASS target', () => {

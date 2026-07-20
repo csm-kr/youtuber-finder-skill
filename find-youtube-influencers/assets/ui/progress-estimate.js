@@ -1,0 +1,101 @@
+'use strict';
+
+(function attachProgressEstimate(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.YouTubeInfluencerProgress = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createProgressEstimate() {
+  const STAGE_WEIGHTS = Object.freeze({
+    connection: 2,
+    criteria: 3,
+    discovery: 12,
+    verification: 55,
+    candidates: 5,
+    scoring: 7,
+    reporting: 7,
+    reportQa: 5,
+    result: 4
+  });
+
+  function durationLabel(ms, exact = false) {
+    const totalSeconds = Math.max(0, Math.round(Number(ms || 0) / 1000));
+    if (!exact && totalSeconds < 60) return '1분 미만';
+    if (!exact) {
+      const roundedMinutes = Math.max(1, Math.round(totalSeconds / 60));
+      if (roundedMinutes < 60) return `${roundedMinutes}분`;
+      const hours = Math.floor(roundedMinutes / 60);
+      const minutes = roundedMinutes % 60;
+      return `${hours}시간${minutes ? ` ${minutes}분` : ''}`;
+    }
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours) return `${hours}시간 ${minutes}분`;
+    if (minutes) return `${minutes}분 ${seconds}초`;
+    return `${seconds}초`;
+  }
+
+  function progressPercent(steps, statuses, candidateCount, runStatus) {
+    let progress = 0;
+    for (const step of steps || []) {
+      const weight = STAGE_WEIGHTS[step.key] || 0;
+      const status = (statuses && statuses[step.key]) || 'pending';
+      if (status === 'completed') {
+        progress += weight;
+      } else if (status === 'active') {
+        const activeFraction = step.key === 'verification'
+          ? Math.min(0.9, Math.max(0.08, Number(candidateCount || 0) / 5))
+          : 0.25;
+        progress += weight * activeFraction;
+      }
+    }
+    if (runStatus === 'completed') return 100;
+    if (runStatus === 'starting' || runStatus === 'running') return Math.round(Math.max(1, Math.min(98, progress)));
+    return Math.round(Math.max(0, Math.min(100, progress)));
+  }
+
+  function estimateProgress(options = {}) {
+    const steps = Array.isArray(options.steps) ? options.steps : [];
+    const statuses = options.statuses && typeof options.statuses === 'object' ? options.statuses : {};
+    const runStatus = options.runStatus || 'idle';
+    const progress = progressPercent(steps, statuses, options.candidateCount, runStatus);
+    const startedAt = new Date(options.startedAt || 0).getTime();
+    const finishedAt = new Date(options.finishedAt || 0).getTime();
+    const suppliedNow = Number(options.now);
+    const now = Number.isFinite(finishedAt) && finishedAt > 0
+      ? finishedAt
+      : (Number.isFinite(suppliedNow) ? suppliedNow : Date.now());
+    const elapsed = Number.isFinite(startedAt) && startedAt > 0 ? Math.max(0, now - startedAt) : 0;
+
+    let timeLabel = '예상 약 20분 남음';
+    let remainingMs = 20 * 60 * 1000;
+    if (runStatus === 'completed') {
+      remainingMs = 0;
+      timeLabel = `${durationLabel(elapsed, true)} 소요`;
+    } else if (runStatus === 'failed' || runStatus === 'cancelled') {
+      remainingMs = 0;
+      timeLabel = `${durationLabel(elapsed, true)} 경과 후 종료`;
+    } else if (elapsed > 0) {
+      const priorTotal = 20 * 60 * 1000;
+      const rawObservedTotal = progress >= 4 ? elapsed * 100 / progress : priorTotal;
+      const observedCeiling = Math.max(90 * 60 * 1000, elapsed + 5 * 60 * 1000);
+      const observedTotal = Math.min(observedCeiling, Math.max(8 * 60 * 1000, rawObservedTotal));
+      const confidence = Math.min(0.8, elapsed / (15 * 60 * 1000), progress / 70);
+      let estimatedTotal = priorTotal * (1 - confidence) + observedTotal * confidence;
+      const minimumRemaining = progress >= 95 ? 30 * 1000 : 60 * 1000;
+      estimatedTotal = Math.max(estimatedTotal, elapsed + minimumRemaining);
+      remainingMs = Math.max(0, estimatedTotal - elapsed);
+      timeLabel = `경과 ${durationLabel(elapsed, true)} · 예상 약 ${durationLabel(remainingMs)} 남음`;
+    }
+
+    const activeStep = steps.find(step => statuses[step.key] === 'active');
+    const completedSteps = steps.filter(step => statuses[step.key] === 'completed');
+    const phaseLabel = runStatus === 'completed'
+      ? '전체 조사 완료'
+      : (activeStep ? activeStep.name : (completedSteps.length ? completedSteps[completedSteps.length - 1].name : '조사 준비 중'));
+
+    return { progress, elapsedMs: elapsed, remainingMs, timeLabel, phaseLabel };
+  }
+
+  return { STAGE_WEIGHTS, durationLabel, progressPercent, estimateProgress };
+});
