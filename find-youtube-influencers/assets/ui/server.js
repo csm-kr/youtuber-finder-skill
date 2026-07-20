@@ -13,6 +13,7 @@ const PORT = Number(process.env.CODEX_UI_PORT || 43119);
 const ROOT = __dirname;
 const RUNS_DIR = path.join(ROOT, 'runs');
 const SKILL_ROOT = path.resolve(ROOT, '..', '..');
+const LOCAL_SKILL_PATH = path.join(SKILL_ROOT, 'SKILL.md');
 const REQUESTED_WORKSPACE = process.env.CODEX_UI_WORKSPACE ? path.resolve(process.env.CODEX_UI_WORKSPACE) : SKILL_ROOT;
 const runsRelativeToWorkspace = path.relative(REQUESTED_WORKSPACE, RUNS_DIR);
 const WORKSPACE = runsRelativeToWorkspace === '' || (!runsRelativeToWorkspace.startsWith('..') && !path.isAbsolute(runsRelativeToWorkspace))
@@ -516,7 +517,7 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     JSON.stringify(excludeChannels, null, 2)
   ] : [];
   return [
-    'Use $find-youtube-influencers and follow it faithfully.',
+    `Read the local skill instructions completely and follow them faithfully: ${LOCAL_SKILL_PATH}`,
     'The user already confirmed the request below. Do not ask a follow-up question; apply the provided structured criteria.',
     'Use public web discovery and the official Browser Harness skill for direct YouTube verification.',
     'A dedicated local headless Chrome instance was started for this run so Browser Harness cannot steal focus from the user\'s normal Chrome or desktop apps.',
@@ -1513,6 +1514,7 @@ module.exports = {
   scoredPayloadToUiResult,
   mergeCandidates,
   projectPayload,
+  buildPrompt,
   updateProjectExecution,
   updateProjectLiveCounts
 };

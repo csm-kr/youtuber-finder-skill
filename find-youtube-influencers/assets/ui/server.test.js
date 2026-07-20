@@ -5,7 +5,33 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { publicRun, updateProjectExecution, updateProjectLiveCounts } = require('./server');
+const { buildPrompt, publicRun, updateProjectExecution, updateProjectLiveCounts } = require('./server');
+
+test('initial research action does not reference expansion-only state', () => {
+  const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
+  const uiSource = fs.readFileSync(uiPath, 'utf8');
+  const initialHandler = uiSource.match(/startResearchRun = async \(\) => \{([\s\S]*?)\n  \};\n\n  exploreMore/);
+
+  assert.ok(initialHandler, 'initial research handler should exist');
+  assert.doesNotMatch(initialHandler[1], /\bautomatic\b/);
+  assert.match(initialHandler[1], /screen:'progress'/);
+});
+
+test('an empty live run does not fall back to demo candidates', () => {
+  const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
+  const uiSource = fs.readFileSync(uiPath, 'utf8');
+
+  assert.match(uiSource, /const cands = Array\.isArray\(S\.dynamicCandidates\)\?S\.dynamicCandidates:\[\]/);
+  assert.doesNotMatch(uiSource, /const cands = .*this\.cands/);
+});
+
+test('research prompt points Codex at this local skill copy', () => {
+  const prompt = buildPrompt('테스트 요청', { result_count: 1 }, '/tmp/youtube-finder-project');
+  const expectedSkillPath = path.resolve(__dirname, '..', '..', 'SKILL.md');
+
+  assert.match(prompt, new RegExp(expectedSkillPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(prompt, /\$find-youtube-influencers/);
+});
 
 test('public run exposes the cumulative PASS target', () => {
   const payload = publicRun({
