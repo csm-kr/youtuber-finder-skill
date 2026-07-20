@@ -330,6 +330,79 @@ function videoAdvertisingLabel(video) {
   return advertisingExperienceLabel(video.advertising_experience_status, video.sponsored);
 }
 
+function verifiedYouTubeUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const parsed = new URL(value.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:') return null;
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      return value.trim();
+    }
+  } catch {}
+  return null;
+}
+
+function advertisingEvidenceToUi(candidate, selectedVideos = []) {
+  const records = [];
+  const append = (evidence, fallback = {}) => {
+    if (!evidence || typeof evidence !== 'object') return;
+    records.push({
+      video_title: evidence.video_title || evidence.title || fallback.title || '광고 영상',
+      video_url: evidence.video_url || evidence.url || fallback.url || null,
+      source: evidence.source || null,
+      exact_text: evidence.exact_text || null,
+      relationship_type: evidence.relationship_type || null,
+      timestamp_seconds: evidence.timestamp_seconds == null ? null : evidence.timestamp_seconds,
+      checked_at: evidence.checked_at || candidate.checked_at || ''
+    });
+  };
+  const hasCandidateEvidence = Array.isArray(candidate.advertising_evidence) && candidate.advertising_evidence.length > 0;
+  if (hasCandidateEvidence) {
+    candidate.advertising_evidence.forEach(evidence => append(evidence));
+  }
+  if (!hasCandidateEvidence) {
+    selectedVideos.forEach(video => {
+      if (!video || !Array.isArray(video.advertising_evidence)) return;
+      video.advertising_evidence.forEach(evidence => append(evidence, { title: video.title, url: video.url }));
+    });
+  }
+
+  const relationshipPriority = { PAID: 5, IN_KIND: 4, AFFILIATE: 3, UNSPECIFIED: 2, OTHER: 1 };
+  const byUrl = new Map();
+  for (const record of records) {
+    const url = verifiedYouTubeUrl(record.video_url);
+    if (!url) continue;
+    const relationship = String(record.relationship_type || 'OTHER').trim().toUpperCase();
+    const normalized = {
+      video_title: String(record.video_title || '광고 영상').trim() || '광고 영상',
+      video_url: url,
+      source: record.source == null ? null : String(record.source).trim() || null,
+      exact_text: record.exact_text == null ? null : String(record.exact_text).trim() || null,
+      relationship_type: Object.hasOwn(relationshipPriority, relationship) ? relationship : 'OTHER',
+      timestamp_seconds: record.timestamp_seconds != null && Number.isFinite(Number(record.timestamp_seconds)) && Number(record.timestamp_seconds) >= 0
+        ? Number(record.timestamp_seconds)
+        : null,
+      checked_at: String(record.checked_at || '').trim()
+    };
+    const existing = byUrl.get(url);
+    if (!existing) {
+      byUrl.set(url, normalized);
+      continue;
+    }
+    if (relationshipPriority[normalized.relationship_type] > relationshipPriority[existing.relationship_type]) {
+      existing.relationship_type = normalized.relationship_type;
+    }
+    if (!existing.source && normalized.source) existing.source = normalized.source;
+    if (!existing.exact_text && normalized.exact_text) existing.exact_text = normalized.exact_text;
+    if (!existing.checked_at && normalized.checked_at) existing.checked_at = normalized.checked_at;
+    if (existing.video_title === '광고 영상' && normalized.video_title !== '광고 영상') {
+      existing.video_title = normalized.video_title;
+    }
+  }
+  return [...byUrl.values()].slice(0, 10);
+}
+
 function scoredCandidateToUi(candidate, index) {
   const selectedVideos = Array.isArray(candidate.selected_videos) && candidate.selected_videos.length
     ? candidate.selected_videos
@@ -371,6 +444,7 @@ function scoredCandidateToUi(candidate, index) {
     product_style: candidate.product_style || candidate.existing_product_style || '',
     content_idea: candidate.content_idea || '',
     advertising_detail: candidate.advertising_detail || candidate.advertising_experience_evidence || candidate.sponsorship_evidence || '',
+    advertising_evidence: advertisingEvidenceToUi(candidate, selectedVideos),
     cautions: candidate.cautions || '',
     reason: candidate.reason || scoredFailureSummary(candidate),
     videos: selectedVideos.map(video => ({
@@ -480,19 +554,45 @@ function listProjects() {
   return projects.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
 }
 
+function mergeProjectUiResults(finalResult, scoredResult) {
+  const finalCandidates = candidateArray(finalResult);
+  const scoredCandidates = candidateArray(scoredResult);
+  if (!finalCandidates.length) return scoredResult;
+  if (!scoredCandidates.length) return finalResult;
+
+  const keysFor = candidate => [candidate && candidate.url, candidate && candidate.channel_url, candidate && candidate.name, candidate && candidate.channel_name]
+    .map(value => String(value || '').trim().toLowerCase().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const scoredByKey = new Map();
+  scoredCandidates.forEach(candidate => keysFor(candidate).forEach(key => scoredByKey.set(key, candidate)));
+  const matchedScored = new Set();
+  const candidates = finalCandidates.map(candidate => {
+    const scored = keysFor(candidate).map(key => scoredByKey.get(key)).find(Boolean);
+    if (!scored) return candidate;
+    matchedScored.add(scored);
+    const finalEvidence = Array.isArray(candidate.advertising_evidence) ? candidate.advertising_evidence : [];
+    const scoredEvidence = Array.isArray(scored.advertising_evidence) ? scored.advertising_evidence : [];
+    return Object.assign({}, scored, candidate, {
+      advertising_evidence: finalEvidence.length ? finalEvidence : scoredEvidence,
+      advertising_detail: candidate.advertising_detail || scored.advertising_detail || '',
+      videos: Array.isArray(candidate.videos) && candidate.videos.length ? candidate.videos : (scored.videos || [])
+    });
+  });
+  scoredCandidates.filter(candidate => !matchedScored.has(candidate)).forEach(candidate => candidates.push(candidate));
+  return Object.assign({}, scoredResult || {}, finalResult || {}, { candidates });
+}
+
 function projectPayload(projectId) {
   const { projectDir, manifest } = loadProject(projectId);
   const finalResult = readJsonFile(path.join(projectDir, 'final-result.json'));
   const scoredPayload = readJsonFile(path.join(projectDir, 'scored-candidates.json'));
   const scoredResult = scoredPayload ? scoredPayloadToUiResult(scoredPayload, manifest.report_url || projectReportUrl(projectId)) : null;
-  const finalCount = candidateArray(finalResult).length;
-  const scoredCount = candidateArray(scoredResult).length;
   return {
     project: Object.assign({}, manifest, {
       project_path: projectDir,
       report_available: fs.existsSync(path.join(projectDir, 'influencer-report.html'))
     }),
-    result: scoredCount > finalCount ? Object.assign({}, finalResult || {}, scoredResult) : finalResult
+    result: mergeProjectUiResults(finalResult, scoredResult)
   };
 }
 
@@ -536,6 +636,7 @@ function buildPrompt(query, criteria, runDir, options = {}) {
     `This is the single persistent project folder. Read previous results from it and write all research outputs directly inside it, without batch subfolders: ${runDir}`,
     'Keep these cumulative filenames at the project-folder root: candidates.json, scored-candidates.json, influencer-report.html. Do not open the HTML report for the user or navigate the dashboard away from its UI; Browser Harness may open it only for visual QA.',
     'Return a final JSON object that exactly matches the supplied output schema. Candidate URLs and video URLs must be URLs you actually verified.',
+    'For every verified advertising experience, copy advertising_evidence into the final candidate with one item per unique evidence video. Include video_title, video_url, source, exact_text, relationship_type, timestamp_seconds, and checked_at; do not leave verified video URLs only inside advertising_detail text.',
     'Map NEAR MATCH to the schema status value NEAR. Use evidence_completeness values such as 완전, 부분, or 부족.',
     'If no candidate passes, return verified NEAR/FAIL/UNVERIFIED candidates up to 5 and explain this in summary. Never fabricate candidates or metrics.',
     '',
@@ -1518,9 +1619,12 @@ module.exports = {
   candidateArray,
   advertisingExperienceLabel,
   videoAdvertisingLabel,
+  verifiedYouTubeUrl,
+  advertisingEvidenceToUi,
   scoredCandidateToUi,
   scoredPayloadToUiResult,
   mergeCandidates,
+  mergeProjectUiResults,
   projectPayload,
   buildPrompt,
   updateProjectExecution,

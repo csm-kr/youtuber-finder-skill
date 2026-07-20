@@ -27,6 +27,20 @@ SCORE_COMPONENT_LABELS = {
     "advertising_experience": "광고 경험",
     "activity": "활동성",
 }
+RELATIONSHIP_LABELS = {
+    "PAID": "유료광고",
+    "IN_KIND": "제품 제공",
+    "AFFILIATE": "제휴",
+    "UNSPECIFIED": "상업 관계",
+    "OTHER": "기타 상업 관계",
+}
+SOURCE_LABELS = {
+    "title": "영상 제목",
+    "youtube_paid_promotion": "YouTube 유료 프로모션 표시",
+    "expanded_description": "펼친 설명란",
+    "captions": "자막",
+    "video_overlay": "영상 내 표시",
+}
 
 
 def esc(value: Any) -> str:
@@ -68,6 +82,12 @@ def number(value: Any, digits: int = 0) -> str:
     if digits == 0:
         return f"{numeric:,.0f}"
     return f"{numeric:,.{digits}f}"
+
+
+def percent(value: Any, digits: int = 1) -> str:
+    if value is None:
+        return "확인 불가"
+    return f"{number(value, digits)}%"
 
 
 def score_display(candidate: dict[str, Any]) -> str:
@@ -117,7 +137,16 @@ def failure_text(candidate: dict[str, Any]) -> str:
         actual = failure.get("actual")
         required = failure.get("required")
         if actual is not None and required is not None:
-            parts.append(f"{gate}: 실제 {number(actual)} / 기준 {number(required)}")
+            if isinstance(actual, bool) or isinstance(required, bool):
+                actual_text = "충족" if actual is True else "미충족"
+                required_text = "충족 필요" if required is True else "미충족 필요"
+            elif "ratio" in str(gate):
+                actual_text = percent(float(actual) * 100)
+                required_text = percent(float(required) * 100)
+            else:
+                actual_text = number(actual)
+                required_text = number(required)
+            parts.append(f"{gate}: 실제 {actual_text} / 기준 {required_text}")
         else:
             parts.append(str(failure.get("message") or gate))
     for issue in candidate.get("verification_issues", []):
@@ -167,6 +196,49 @@ def video_rows(candidate: dict[str, Any]) -> str:
     )
 
 
+def advertising_evidence_links(candidate: dict[str, Any]) -> str:
+    records: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    candidate_evidence = candidate.get("advertising_evidence") or []
+    for evidence in candidate_evidence:
+        if isinstance(evidence, dict):
+            records.append((evidence, {}))
+    if not records:
+        videos = candidate.get("selected_videos") or candidate.get("recent_videos") or []
+        for video in videos:
+            if not isinstance(video, dict):
+                continue
+            for evidence in video.get("advertising_evidence") or []:
+                if isinstance(evidence, dict):
+                    records.append((evidence, video))
+
+    items: list[str] = []
+    seen: set[str] = set()
+    for evidence, fallback in records:
+        url = youtube_url(evidence.get("video_url") or evidence.get("url") or fallback.get("url"))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        title = evidence.get("video_title") or evidence.get("title") or fallback.get("title") or "광고 영상"
+        relationship = RELATIONSHIP_LABELS.get(str(evidence.get("relationship_type") or "").upper(), "상업 관계")
+        source = SOURCE_LABELS.get(str(evidence.get("source") or ""), "")
+        exact_text = str(evidence.get("exact_text") or "").strip()
+        meta = " · ".join(part for part in (relationship, source) if part)
+        quote = f'<span class="ad-quote">근거 문구: “{esc(exact_text)}”</span>' if exact_text else ""
+        items.append(
+            '<li class="ad-evidence-item">'
+            f'<strong>{link(f"{title} ↗", url)}</strong>'
+            f'<span class="ad-meta">{esc(meta)}</span>{quote}'
+            "</li>"
+        )
+    if not items:
+        return ""
+    return (
+        '<section class="ad-evidence"><h4>확인한 광고 영상</h4><ul>'
+        + "".join(items)
+        + "</ul></section>"
+    )
+
+
 def candidate_card(candidate: dict[str, Any], rank: int | None = None) -> str:
     status = str(candidate.get("status") or "UNVERIFIED")
     title = candidate.get("channel_name") or "채널명 확인 불가"
@@ -207,11 +279,12 @@ def candidate_card(candidate: dict[str, Any], rank: int | None = None) -> str:
         <div><span>구독자</span><strong>{subscriber_display(candidate)}</strong></div>
         <div><span>댓글 합계</span><strong>{number(candidate.get('comment_total'))}</strong></div>
         <div><span>평균 조회수</span><strong>{number(candidate.get('average_views'))}</strong></div>
-        <div><span>댓글/조회수</span><strong>{number(candidate.get('engagement_by_views'), 3)}%</strong></div>
+        <div><span>댓글/조회수</span><strong>{percent(candidate.get('engagement_by_views'))}</strong></div>
         <div><span>종합 점수(참고)</span><strong>{esc(score_html)}</strong></div>
       </div>
       {failure}
       <dl class="facts">{narrative}</dl>
+      {advertising_evidence_links(candidate)}
       {video_rows(candidate)}
       <p class="checked">확인일: {esc(candidate.get('checked_at') or '확인 불가')}</p>
     </article>
@@ -311,6 +384,7 @@ def render(payload: dict[str, Any]) -> str:
     .badge {{ display:inline-flex; align-items:center; padding:4px 9px; border-radius:999px; font-weight:800; font-size:.72rem; white-space:nowrap; }} .status-pass {{ color:var(--green); background:var(--green2); }} .status-near-match {{ color:var(--amber); background:var(--amber2); }} .status-fail {{ color:var(--red); background:var(--red2); }} .status-unverified {{ color:#59615c; background:var(--gray2); }}
     .metrics {{ display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:20px 0; }} .metrics div {{ padding:12px; background:#f4f4ee; border-radius:12px; }} .metrics span {{ display:block; color:var(--muted); font-size:.75rem; }} .metrics strong {{ display:block; margin-top:2px; font-size:1rem; font-variant-numeric:tabular-nums; }}
     .facts {{ display:grid; grid-template-columns:repeat(2,1fr); gap:0 24px; margin:18px 0; }} .fact {{ padding:10px 0; border-top:1px solid var(--line); }} dt {{ color:var(--muted); font-size:.78rem; font-weight:700; }} dd {{ margin:2px 0 0; }} .failure {{ margin:14px 0; padding:12px 14px; border-left:4px solid var(--amber); background:var(--amber2); border-radius:8px; }}
+    .ad-evidence {{ margin:18px 0; padding:15px 17px; border:1px solid #bed4ee; border-radius:14px; background:#f5f9ff; }} .ad-evidence h4 {{ margin:0 0 10px; font-size:.84rem; }} .ad-evidence ul {{ display:grid; gap:8px; margin:0; padding:0; list-style:none; }} .ad-evidence-item {{ display:grid; gap:3px; padding:10px 12px; border:1px solid #d5e3f3; border-radius:10px; background:white; }} .ad-evidence-item strong,.ad-meta,.ad-quote {{ display:block; }} .ad-meta,.ad-quote {{ color:var(--muted); font-size:.78rem; line-height:1.5; }}
     .videos table {{ min-width:680px; }} .checked,.muted {{ color:var(--muted); font-size:.86rem; }} .grid-two {{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }} footer {{ border-top:1px solid var(--line); padding:26px 0 46px; color:var(--muted); font-size:.84rem; }}
     @media (max-width:850px) {{ .kpis {{ grid-template-columns:repeat(2,1fr); }} .metrics {{ grid-template-columns:repeat(2,1fr); }} .facts,.grid-two {{ grid-template-columns:1fr; }} .candidate-head {{ flex-direction:column; }} }}
     @media print {{ body {{ background:white; }} .page {{ width:100%; }} .hero {{ padding:28px 0 20px; }} .candidate-card,.panel,.intro,.kpi {{ break-inside:avoid; box-shadow:none; }} a {{ color:inherit; }} }}

@@ -182,7 +182,7 @@ Advertising Experience는 `VERIFIED_PAID`, `VERIFIED_IN_KIND`, `VERIFIED_COMMERC
 
 광고 경험 표시는 `VERIFIED_PAID`이면 금전 광고 근거, `VERIFIED_IN_KIND`이면 제공·대여 근거, `VERIFIED_COMMERCIAL`이면 대가 유형 미상의 검증된 상업 관계, `LIKELY_COMMERCIAL`이면 수동 검토 필요 신호를 요약한다. `NO_PUBLIC_EVIDENCE`는 반드시 `근거없음`, `UNVERIFIED`는 반드시 `확인불가: <이유>`로 출력한다. `근거없음`을 `광고 안 함`으로 바꾸지 않는다.
 
-UI 최종 구조화 응답에서는 후보의 `advertising_experience`와 `advertising_detail`, 영상의 `ad_label`에도 같은 표현을 사용한다. 검증 근거가 있으면 실제 출처와 문구를 요약하고, `NO_PUBLIC_EVIDENCE`는 `근거없음`, `UNVERIFIED`는 `확인불가: <이유>`, `LIKELY_COMMERCIAL`은 `수동 검토 필요`로 매핑한다.
+UI 최종 구조화 응답에서는 후보의 `advertising_experience`, `advertising_detail`, `advertising_evidence`와 영상의 `ad_label`에도 같은 표현을 사용한다. 검증된 광고 영상은 실제로 연 HTTPS YouTube URL 기준으로 중복 제거하여 `advertising_evidence`에 영상별 한 항목씩 복사하고, 제목·URL·출처·실제 문구·관계 유형·타임스탬프·확인일을 유지한다. URL을 `advertising_detail` 요약 문장만으로 대체하지 않는다. `NO_PUBLIC_EVIDENCE`는 `근거없음`, `UNVERIFIED`는 `확인불가: <이유>`, `LIKELY_COMMERCIAL`은 `수동 검토 필요`로 매핑한다.
 
 최종 응답은 조사 기준 한 문장, PASS 표, 후보별 상세 분석, NEAR MATCH 표, FAIL/UNVERIFIED 요약, 최종 집계와 다음 행동 순서로 작성한다. 채널명과 영상명에 검증된 유튜브 URL을 연결한다. 확인 날짜를 표시한다.
 
@@ -199,7 +199,7 @@ PASS가 없으면 “현재 검증한 후보 중 모든 조건을 충족한 채�
 python scripts/render_report.py --input scored-candidates.json --output influencer-report.html
 ```
 
-3. 보고서에는 조사 기준, 확인일, 조사 후보 수, PASS/NEAR MATCH/FAIL/UNVERIFIED 집계, 후보 표, PASS와 근접 후보의 상세 근거, 최근 영상 링크와 수치, 광고 경험의 단계별 검증 결과와 `근거없음`/`확인불가`, 주요 탈락 원인, 다음 행동, 방법론·한계를 포함한다.
+3. 보고서에는 조사 기준, 확인일, 조사 후보 수, PASS/NEAR MATCH/FAIL/UNVERIFIED 집계, 후보 표, PASS와 근접 후보의 상세 근거, 최근 영상 링크와 수치, 광고 경험의 단계별 검증 결과와 검증된 광고 영상별 클릭 가능한 링크 또는 `근거없음`/`확인불가`, 주요 탈락 원인, 다음 행동, 방법론·한계를 포함한다.
 4. 채널·영상 링크는 실제로 열어 확인한 HTTPS 유튜브 주소만 활성화한다. 렌더러는 다른 도메인 URL을 링크로 만들지 않는다.
 5. 외부 CSS·JavaScript·폰트·이미지 없이 한 파일로 생성한다. 모든 동적 문자열은 HTML 이스케이프하고 모바일·인쇄 레이아웃을 유지한다.
 6. Browser Use로 생성한 로컬 HTML을 열어 제목, 표, 상태 집계, 링크, 긴 채널명, 모바일 폭을 시각적으로 검수한다. 깨진 링크나 잘린 콘텐츠가 있으면 수정하고 다시 생성한다.

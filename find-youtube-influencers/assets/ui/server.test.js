@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { buildPrompt, publicRun, updateProjectExecution, updateProjectLiveCounts } = require('./server');
+const { buildPrompt, mergeProjectUiResults, publicRun, scoredCandidateToUi, updateProjectExecution, updateProjectLiveCounts } = require('./server');
 const { estimateProgress } = require('./progress-estimate');
 
 test('initial research action does not reference expansion-only state', () => {
@@ -32,6 +32,111 @@ test('research prompt points Codex at this local skill copy', () => {
 
   assert.match(prompt, new RegExp(expectedSkillPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(prompt, /\$find-youtube-influencers/);
+  assert.match(prompt, /advertising_evidence/);
+  assert.match(prompt, /one item per unique evidence video/);
+});
+
+test('scored candidates preserve unique verified YouTube advertising evidence', () => {
+  const candidate = scoredCandidateToUi({
+    channel_name: '광고 근거 채널',
+    metric_window_complete: true,
+    checked_at: '2026-07-20',
+    advertising_evidence: [
+      {
+        video_title: '월드비전 광고 영상',
+        video_url: 'https://www.youtube.com/watch?v=paid-one',
+        source: 'expanded_description',
+        exact_text: '본 영상은 월드비전의 유료광고가 포함되어 있습니다',
+        relationship_type: 'PAID',
+        timestamp_seconds: null,
+        checked_at: '2026-07-20'
+      },
+      {
+        video_title: '같은 영상의 중복 근거',
+        video_url: 'https://www.youtube.com/watch?v=paid-one',
+        source: 'youtube_paid_promotion',
+        relationship_type: 'UNSPECIFIED'
+      },
+      {
+        video_title: '외부 링크',
+        video_url: 'https://example.com/not-youtube',
+        relationship_type: 'PAID'
+      }
+    ],
+    recent_videos: [{
+      title: '한샘 광고 영상',
+      url: 'https://youtu.be/paid-two',
+      eligible: true,
+      advertising_evidence: [{ source: 'captions', relationship_type: 'IN_KIND', timestamp_seconds: 12 }]
+    }]
+  }, 0);
+
+  assert.equal(candidate.evidence_completeness, '완전');
+  assert.equal(candidate.advertising_evidence.length, 1);
+  assert.deepEqual(candidate.advertising_evidence.map(item => item.video_url), [
+    'https://www.youtube.com/watch?v=paid-one'
+  ]);
+  assert.equal(candidate.advertising_evidence[0].relationship_type, 'PAID');
+  assert.equal(candidate.advertising_evidence[0].timestamp_seconds, null);
+
+  const videoFallback = scoredCandidateToUi({
+    channel_name: '영상별 근거 채널',
+    recent_videos: [{
+      title: '한샘 광고 영상',
+      url: 'https://youtu.be/paid-two',
+      eligible: true,
+      advertising_evidence: [{ source: 'captions', relationship_type: 'IN_KIND', timestamp_seconds: 12 }]
+    }]
+  }, 1);
+  assert.equal(videoFallback.advertising_evidence.length, 1);
+  assert.equal(videoFallback.advertising_evidence[0].video_title, '한샘 광고 영상');
+  assert.equal(videoFallback.advertising_evidence[0].timestamp_seconds, 12);
+});
+
+test('saved projects are enriched with advertising evidence from scored candidates', () => {
+  const finalResult = {
+    summary: '기존 최종 결과',
+    candidates: [{
+      name: '헤이메이데이 heymayday',
+      url: 'https://www.youtube.com/@heymayday',
+      advertising_detail: '월드비전·LG생활건강·한샘 유료광고 별도 확인',
+      videos: [{ title: '기존 영상' }]
+    }]
+  };
+  const scoredResult = {
+    summary: '점수 결과',
+    candidates: [{
+      name: '헤이메이데이 heymayday',
+      url: 'https://www.youtube.com/@heymayday',
+      advertising_evidence: [{
+        video_title: '월드비전 광고 영상',
+        video_url: 'https://www.youtube.com/watch?v=nYfa939Vf90'
+      }]
+    }]
+  };
+
+  const merged = mergeProjectUiResults(finalResult, scoredResult);
+  assert.equal(merged.summary, '기존 최종 결과');
+  assert.equal(merged.candidates.length, 1);
+  assert.equal(merged.candidates[0].advertising_evidence.length, 1);
+  assert.equal(merged.candidates[0].advertising_evidence[0].video_url, 'https://www.youtube.com/watch?v=nYfa939Vf90');
+  assert.equal(merged.candidates[0].videos[0].title, '기존 영상');
+});
+
+test('results UI explains evidence completeness, links ad videos, and uses a half-width desktop drawer', () => {
+  const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
+  const uiSource = fs.readFileSync(uiPath, 'utf8');
+
+  assert.match(uiSource, />근거 상태</);
+  assert.match(uiSource, /근거 확인 완료/);
+  assert.match(uiSource, /확인한 광고 영상/);
+  assert.match(uiSource, /detAdEvidence/);
+  assert.match(uiSource, /drawerW:isMobile\?'100vw':'50vw'/);
+  assert.match(uiSource, /subscriberRateLabel/);
+  assert.match(uiSource, /cTotRate/);
+  assert.match(uiSource, /구독자 대비/);
+  assert.match(uiSource, /rate\.toFixed\(1\)/);
+  assert.match(uiSource, /fmtCount/);
 });
 
 test('public run exposes the cumulative PASS target', () => {

@@ -277,15 +277,15 @@ button,input,textarea{font-family:inherit;}
     </sc-if>
     <sc-if value="{{isDesktop}}" hint-placeholder-val="{{ true }}">
       <div style="margin-top:16px;background:#ffffff;border:1px solid #e5e5e5;border-radius:16px;overflow-x:auto;">
-        <div role="table" aria-label="조사 후보 목록. 행을 클릭하면 상세가 열립니다." style="font-size:13.5px;min-width:1120px;">
-          <div role="row" style="display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 165px;align-items:center;color:#606060;font-size:12px;border-bottom:1px solid #e5e5e5;">
-            <span role="columnheader" style="padding:12px 14px;">순위 · 채널</span><span role="columnheader" style="padding:12px 10px;">상태</span><span role="columnheader" style="padding:12px 10px;text-align:right;">구독자</span><span role="columnheader" style="padding:12px 10px;text-align:right;">댓글 합계</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 댓글</span><span role="columnheader" style="padding:12px 10px;text-align:right;">평균 조회수</span><span role="columnheader" style="padding:12px 10px;">최신 업로드</span><span role="columnheader" style="padding:12px 10px;">광고 경험</span><span role="columnheader" style="padding:12px 10px;">근거</span><span role="columnheader" style="padding:12px 14px;text-align:right;">종합 점수(참고)</span>
+        <div role="table" aria-label="조사 후보 목록. 행을 클릭하면 상세가 열립니다." style="font-size:13.5px;min-width:1240px;">
+          <div role="row" style="display:grid;grid-template-columns:170px 120px 90px 120px 120px 130px 105px 105px 110px 165px;align-items:center;color:#606060;font-size:12px;border-bottom:1px solid #e5e5e5;">
+            <span role="columnheader" style="padding:12px 14px;">순위 · 채널</span><span role="columnheader" style="padding:12px 10px;">상태</span><span role="columnheader" style="padding:12px 10px;text-align:right;">구독자</span><span role="columnheader" style="padding:12px 10px;text-align:right;"><span style="display:block;">댓글 합계</span><span style="font-size:10px;color:#909090;">구독자 대비</span></span><span role="columnheader" style="padding:12px 10px;text-align:right;"><span style="display:block;">평균 댓글</span><span style="font-size:10px;color:#909090;">구독자 대비</span></span><span role="columnheader" style="padding:12px 10px;text-align:right;"><span style="display:block;">평균 조회수</span><span style="font-size:10px;color:#909090;">구독자 대비</span></span><span role="columnheader" style="padding:12px 10px;">최신 업로드</span><span role="columnheader" style="padding:12px 10px;">광고 경험</span><span role="columnheader" style="padding:12px 10px;">근거 상태</span><span role="columnheader" style="padding:12px 14px;text-align:right;">종합 점수(참고)</span>
           </div>
           <sc-for list="{{candidateRows}}" as="c" hint-placeholder-count="0">
-            <button type="button" role="row" onClick="{{c.open}}" onKeyDown="{{c.keyOpen}}" style="width:100%;display:grid;grid-template-columns:170px 120px 90px 90px 90px 105px 105px 105px 80px 165px;align-items:center;text-align:left;border:none;border-bottom:1px solid #eeeeee;background:#ffffff;color:#0f0f0f;padding:0;cursor:pointer;" style-hover="background:#f2f2f2" style-focus="outline:2px solid #1f6feb;outline-offset:-2px">
+            <button type="button" role="row" onClick="{{c.open}}" onKeyDown="{{c.keyOpen}}" style="width:100%;display:grid;grid-template-columns:170px 120px 90px 120px 120px 130px 105px 105px 110px 165px;align-items:center;text-align:left;border:none;border-bottom:1px solid #eeeeee;background:#ffffff;color:#0f0f0f;padding:0;cursor:pointer;" style-hover="background:#f2f2f2" style-focus="outline:2px solid #1f6feb;outline-offset:-2px">
               <span role="cell" style="padding:11px 14px;font-weight:700;">{{c.rankName}}</span>
               <span role="cell" style="padding:11px 10px;"><span style="display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:800;background:{{c.sBg}};color:{{c.sFg}};white-space:nowrap;">{{c.sIcon}} {{c.sLabel}}</span></span>
-              <span role="cell" style="padding:11px 10px;text-align:right;">{{c.subs}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.cTot}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.cAvg}}</span><span role="cell" style="padding:11px 10px;text-align:right;">{{c.views}}</span><span role="cell" style="padding:11px 10px;white-space:nowrap;">{{c.up}}</span><span role="cell" style="padding:11px 10px;">{{c.ad}}</span><span role="cell" style="padding:11px 10px;">{{c.ev}}</span><span role="cell" style="padding:11px 14px;text-align:right;font-weight:700;">{{c.score}}</span>
+              <span role="cell" style="padding:11px 10px;text-align:right;">{{c.subs}}</span><span role="cell" style="padding:11px 10px;text-align:right;"><span style="display:block;">{{c.cTot}}</span><span style="display:block;margin-top:2px;font-size:10.5px;color:#606060;">{{c.cTotRate}}</span></span><span role="cell" style="padding:11px 10px;text-align:right;"><span style="display:block;">{{c.cAvg}}</span><span style="display:block;margin-top:2px;font-size:10.5px;color:#606060;">{{c.cAvgRate}}</span></span><span role="cell" style="padding:11px 10px;text-align:right;"><span style="display:block;">{{c.views}}</span><span style="display:block;margin-top:2px;font-size:10.5px;color:#606060;">{{c.viewsRate}}</span></span><span role="cell" style="padding:11px 10px;white-space:nowrap;">{{c.up}}</span><span role="cell" style="padding:11px 10px;">{{c.ad}}</span><span role="cell" style="padding:11px 10px;">{{c.ev}}</span><span role="cell" style="padding:11px 14px;text-align:right;font-weight:700;">{{c.score}}</span>
             </button>
           </sc-for>
         </div>
@@ -450,6 +450,17 @@ button,input,textarea{font-family:inherit;}
           <span style="display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:#e8f0fe;color:#065fd4;font-size:11.5px;font-weight:800;">{{detAdSummary}}</span>
         </div>
         <p style="font-size:14px;line-height:1.75;color:#2f2f2f;margin:8px 0 0;">{{detAdDetail}}</p>
+        <sc-if value="{{detHasAdEvidence}}" hint-placeholder-val="{{ false }}">
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
+            <div style="font-size:12px;font-weight:800;color:#4d4d4d;">확인한 광고 영상</div>
+            <sc-for list="{{detAdEvidence}}" as="e" hint-placeholder-count="0">
+              <a href="{{e.url}}" target="_blank" rel="noopener noreferrer" aria-label="{{e.aria}}" style="display:flex;flex-direction:column;gap:4px;padding:11px 13px;border:1px solid #c7dbf7;border-radius:11px;background:#ffffff;color:#065fd4;text-decoration:none;" style-hover="border-color:#065fd4;background:#f7fbff">
+                <span style="font-size:13.5px;font-weight:800;line-height:1.5;">{{e.title}} ↗</span>
+                <span style="font-size:12px;line-height:1.55;color:#606060;">{{e.meta}}</span>
+              </a>
+            </sc-for>
+          </div>
+        </sc-if>
       </section>
       <div style="display:flex;flex-direction:column;gap:18px;margin-top:24px;">
         <sc-for list="{{detNarratives}}" as="n" hint-placeholder-count="0">
@@ -634,6 +645,7 @@ class Component extends DCLogic {
     const n = parseFloat(s); return isNaN(n) ? null : Math.round(n); }
   kLabel(n){ if (n==null) return '?'; if (n>=10000 && n%1000===0) return (n/10000).toLocaleString('ko-KR')+'만'; if (n>=1000 && n%100===0) return (n/1000)+'천'; return n.toLocaleString('ko-KR'); }
   fmt(v){ return (v==null) ? '확인 불가' : (typeof v==='number' ? v.toLocaleString('ko-KR') : v); }
+  fmtCount(v){ const numeric=Number(v); return v==null||!Number.isFinite(numeric)?'확인 불가':Math.round(numeric).toLocaleString('ko-KR'); }
 
   // ---------- parser ----------
   parseSeg(raw){
@@ -1135,6 +1147,58 @@ class Component extends DCLogic {
     return (parts.length>1?parts.slice(1).join(' — '):source) || '공개된 광고 경험 상세 근거가 없습니다.';
   }
 
+  subscriberRateLabel(value,subscribers){
+    const numeric=Number(value), base=Number(subscribers);
+    if(!Number.isFinite(numeric)||!Number.isFinite(base)||base<=0) return '비율 확인 불가';
+    const rate=numeric/base*100;
+    return rate.toFixed(1)+'%';
+  }
+
+  metricWithSubscriberRate(value,subscribers){
+    return this.fmtCount(value)+' · 구독자 대비 '+this.subscriberRateLabel(value,subscribers);
+  }
+
+  evidenceCompletenessLabel(value){
+    const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
+    if(!text||text==='부족') return '근거 보완 필요';
+    if(text==='완전'||/^complete$/i.test(text)) return '근거 확인 완료';
+    if(text==='부분'||/^partial$/i.test(text)) return '근거 일부 확인';
+    return this.clip(text,18);
+  }
+
+  safeYoutubeUrl(value){
+    const text=String(value==null?'':value).trim();
+    if(!text) return '';
+    try {
+      const parsed=new URL(text), host=parsed.hostname.toLowerCase();
+      return parsed.protocol==='https:'&&(host==='youtube.com'||host.endsWith('.youtube.com')||host==='youtu.be'||host.endsWith('.youtu.be'))?text:'';
+    } catch(e) { return ''; }
+  }
+
+  advertisingRelationshipLabel(value){
+    return ({PAID:'유료광고',IN_KIND:'제품 제공',AFFILIATE:'제휴',UNSPECIFIED:'상업 관계',OTHER:'기타 상업 관계'})[String(value||'').toUpperCase()]||'상업 관계';
+  }
+
+  advertisingSourceLabel(value){
+    return ({title:'영상 제목',youtube_paid_promotion:'YouTube 유료 프로모션 표시',expanded_description:'펼친 설명란',captions:'자막',video_overlay:'영상 내 표시'})[String(value||'')]||'';
+  }
+
+  normalizeAdvertisingEvidence(value){
+    const seen=new Set(), rows=[];
+    (Array.isArray(value)?value:[]).forEach(item=>{
+      if(!item||typeof item!=='object') return;
+      const url=this.safeYoutubeUrl(item.video_url||item.url);
+      if(!url||seen.has(url)) return;
+      seen.add(url);
+      const relationship=this.advertisingRelationshipLabel(item.relationship_type);
+      const source=this.advertisingSourceLabel(item.source);
+      const exact=String(item.exact_text||'').replace(/\s+/g,' ').trim();
+      const meta=[relationship,source,exact?('근거 문구: “'+this.clip(exact,180)+'”'):''].filter(Boolean).join(' · ');
+      rows.push({title:String(item.video_title||item.title||'광고 영상').trim()||'광고 영상',url,meta,aria:String(item.video_title||item.title||'광고 영상')+' 유튜브에서 열기'});
+    });
+    return rows;
+  }
+
   normalizeCandidate(c,index,batchNumber=1){
     const status = c.status==='NEAR MATCH'?'NEAR':(c.status||'UNVERIFIED');
     return {
@@ -1149,7 +1213,8 @@ class Component extends DCLogic {
       scoreLabel:this.normalizeScoreLabel(c.score_label), checkedAt:c.checked_at||this.state.checkedAt||'확인 불가',
       fitSummary:c.fit_summary||'', recommendationReason:c.recommendation_reason||'',
       audienceSummary:c.audience_summary||'', productStyle:c.product_style||'',
-      contentIdea:c.content_idea||'', adDetail:this.advertisingDetail(c.advertising_experience,c.advertising_detail), cautions:c.cautions||'',
+      contentIdea:c.content_idea||'', adDetail:this.advertisingDetail(c.advertising_experience,c.advertising_detail),
+      adEvidence:this.normalizeAdvertisingEvidence(c.advertising_evidence), cautions:c.cautions||'',
       fit:c.fit_summary||'', safety:c.cautions||'', summary:c.recommendation_reason||'', reason:c.reason||null,
       videos:(Array.isArray(c.videos)?c.videos:[]).map(v=>({
         t:v.title||'제목 확인 불가', d:v.published_at||null, v:v.views==null?null:v.views,
@@ -1552,18 +1617,20 @@ class Component extends DCLogic {
     const shown = S.statusFilter ? cands.filter(c=>c.status===S.statusFilter) : cands;
     const rows = shown.map(c=>{ const st=this.sty(c.status);
       return { rankName:(c.rank?c.rank+'위 · ':'')+c.name, sBg:st.bg, sFg:st.fg, sIcon:st.icon, sLabel:st.label,
-        subs:this.fmt(c.subs), cTot:this.fmt(c.cTot), cAvg:this.fmt(c.cAvg), views:this.fmt(c.views), up:c.up||'확인 불가',
-        ad:this.compactAdExperience(c.ad), ev:c.ev, score:this.scoreDisplay(c.score,c.scoreLabel),
+        subs:this.fmtCount(c.subs), cTot:this.fmtCount(c.cTot), cAvg:this.fmtCount(c.cAvg), views:this.fmtCount(c.views),
+        cTotRate:this.subscriberRateLabel(c.cTot,c.subs), cAvgRate:this.subscriberRateLabel(c.cAvg,c.subs), viewsRate:this.subscriberRateLabel(c.views,c.subs), up:c.up||'확인 불가',
+        ad:this.compactAdExperience(c.ad), ev:this.evidenceCompletenessLabel(c.ev), score:this.scoreDisplay(c.score,c.scoreLabel),
         open:()=>this.setState({sel:c.id}), keyOpen:(e)=>{if(e.key==='Enter'){this.setState({sel:c.id});}} }; });
 
     // ----- drawer -----
     const det = S.sel ? cands.find(c=>c.id===S.sel) : null;
     const detSt = det ? this.sty(det.status) : {bg:'',fg:'',icon:'',label:''};
     const detStats = det ? [
-      {k:'구독자',v:det.subsDisplay||this.fmt(det.subs),col:'auto'},
-      {k:'댓글 합계',v:this.fmt(det.cTot),col:'auto'},
-      {k:'평균 조회수',v:this.fmt(det.views),col:'auto'},
-      {k:'댓글/조회수',v:det.engagement==null?'확인 불가':det.engagement.toFixed(3)+'%',col:'auto'},
+      {k:'구독자',v:this.fmtCount(det.subs),col:'auto'},
+      {k:'댓글 합계',v:this.metricWithSubscriberRate(det.cTot,det.subs),col:'auto'},
+      {k:'평균 댓글',v:this.metricWithSubscriberRate(det.cAvg,det.subs),col:'auto'},
+      {k:'평균 조회수',v:this.metricWithSubscriberRate(det.views,det.subs),col:'auto'},
+      {k:'댓글/조회수',v:det.engagement==null?'확인 불가':det.engagement.toFixed(1)+'%',col:'auto'},
       {k:'종합 점수(참고)',v:this.scoreDisplay(det.score,det.scoreLabel),col:'1 / -1'} ] : [];
     const detNarratives = det ? [
       {k:'추천 이유',v:det.recommendationReason||det.summary||'추천 근거 미입력'},
@@ -1571,7 +1638,8 @@ class Component extends DCLogic {
       {k:'상품 소개 방식',v:det.productStyle||'소개 방식 미확인'},
       {k:'콘텐츠 제안',v:det.contentIdea||'콘텐츠 제안 미입력'},
       {k:'주의점',v:det.cautions||det.safety||'주의점 미입력'} ] : [];
-    const detVideos = det ? det.videos.map(v=>({t:v.t,d:v.d,v:this.fmt(v.v),c:this.fmt(v.c),url:v.url||'',hasUrl:!!v.url,noUrl:!v.url,ad:v.adLabel||'확인 불가'})) : [];
+    const detVideos = det ? det.videos.map(v=>({t:v.t,d:v.d,v:this.fmtCount(v.v),c:this.fmtCount(v.c),url:v.url||'',hasUrl:!!v.url,noUrl:!v.url,ad:v.adLabel||'확인 불가'})) : [];
+    const detAdEvidence = det&&Array.isArray(det.adEvidence) ? det.adEvidence : [];
 
     // ----- progress -----
     const progressBase = S.run ? [
@@ -1627,7 +1695,7 @@ class Component extends DCLogic {
       4:'먹방 포맷 중심으로 간식 노출이 자연스럽고 소형견 보호자 시청층과 일치합니다.'};
     const repGlance = cands.map(c=>{ const st=this.sty(c.status);
       return {name:c.name, sBg:st.bg, sFg:st.fg, sIcon:st.icon, sLabel:st.label,
-        line:'구독자 '+this.fmt(c.subs)+' · 평균 댓글 '+this.fmt(c.cAvg)+' · 종합 점수(참고) '+this.scoreDisplay(c.score,c.scoreLabel)}; });
+        line:'구독자 '+this.fmtCount(c.subs)+' · 평균 댓글 '+this.fmtCount(c.cAvg)+' · 종합 점수(참고) '+this.scoreDisplay(c.score,c.scoreLabel)}; });
     const repPass = cands.filter(c=>c.status==='PASS').map(c=>({rank:c.rank,name:c.name,url:c.url,score:this.scoreDisplay(c.score,c.scoreLabel),why:repPassWhy[c.rank]||c.summary}));
     const repNear = cands.filter(c=>c.status==='NEAR').map(c=>({name:c.name,reason:c.reason}));
     const repFail = cands.filter(c=>c.status==='FAIL'||c.status==='UNVERIFIED').map(c=>{ const st=this.sty(c.status); return {name:c.name,reason:c.reason,sBg:st.bg,sFg:st.fg,sLabel:st.label}; });
@@ -1716,12 +1784,13 @@ class Component extends DCLogic {
       hasAutoStopReason:!!S.autoStopReason,autoStopReason:S.autoStopReason||'',
       exploreMoreBorder:exploreMoreDisabled?'#d9d9d9':'#065fd4',exploreMoreBg:exploreMoreDisabled?'#f2f2f2':'#e8f0fe',exploreMoreFg:exploreMoreDisabled?'#909090':'#065fd4',exploreMoreCursor:exploreMoreDisabled?'not-allowed':'pointer',
       // drawer
-      drawerOpen:!!det, drawerW:isMobile?'100vw':'640px', closeDrawer:set({sel:null}),
+      drawerOpen:!!det, drawerW:isMobile?'100vw':'50vw', closeDrawer:set({sel:null}),
       detName:det?det.name:'', detSBg:detSt.bg, detSFg:detSt.fg, detSIcon:detSt.icon, detSLabel:detSt.label,
       detUrl:det?det.url:'', detHasUrl:!!(det&&det.url), detNoUrl:!!(det&&!det.url),
       detFitSummary:det?(det.fitSummary||det.fit||det.summary||''): '',
       detAdSummary:det?this.compactAdExperience(det.ad):'확인 불가',
       detAdDetail:det?(det.adDetail||this.advertisingDetail(det.ad,'')):'공개된 광고 경험 상세 근거가 없습니다.',
+      detAdEvidence, detHasAdEvidence:detAdEvidence.length>0,
       detStats, detNarratives, detVideos, detNoVideos:detVideos.length===0, detCheckedAt:det?(det.checkedAt||'확인 불가'):'',
       // report
       reportCols:isDesktop?'220px minmax(0,1fr)':'minmax(0,1fr)', reportPad:isDesktop?'30px 36px':'20px',

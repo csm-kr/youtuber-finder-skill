@@ -149,6 +149,7 @@
 
 - 영상별 `advertising_verification`의 각 단계는 `FOUND`, `NOT_FOUND`, `UNAVAILABLE`, `NOT_CHECKED` 중 하나다.
 - `advertising_evidence` 항목은 `video_title`, `video_url`, `source`(`title`, `youtube_paid_promotion`, `expanded_description`, `captions`, `video_overlay`), `exact_text`, `relationship_type`(`PAID`, `IN_KIND`, `AFFILIATE`, `UNSPECIFIED`, `OTHER`), `timestamp_seconds`, `checked_at`을 기록한다. 확인할 수 없는 값은 `null`로 두며 만들지 않는다.
+- UI 최종 구조화 응답에도 후보별 `advertising_evidence`를 그대로 전달한다. 실제로 연 HTTPS YouTube `video_url` 기준으로 한 영상당 한 항목만 두고, 검증 URL을 `advertising_detail`의 요약 문장으로만 대체하지 않는다.
 - `advertising_experience_status`는 `VERIFIED_PAID`, `VERIFIED_IN_KIND`, `VERIFIED_COMMERCIAL`, `LIKELY_COMMERCIAL`, `NO_PUBLIC_EVIDENCE`, `UNVERIFIED` 중 하나다. `VERIFIED_COMMERCIAL`은 YouTube 유료 프로모션 표시처럼 상업 관계는 검증됐지만 대가 유형을 특정할 수 없는 경우다.
 - `VERIFIED_PAID`, `VERIFIED_IN_KIND`, `VERIFIED_COMMERCIAL`은 `sponsored_content_verified: true`로 매핑한다. `NO_PUBLIC_EVIDENCE`는 네 공개 단계를 모두 확인했을 때만 `sponsored_content_verified: false`와 `sponsorship_evidence: "근거없음"`으로 매핑한다.
 - 모호한 표지어만 있는 `LIKELY_COMMERCIAL`과 하나 이상의 단계가 막힌 `UNVERIFIED`는 `sponsored_content_verified: null`로 둔다. 후자는 `sponsorship_evidence`에 `확인불가: <이유>`를 기록한다.
@@ -284,7 +285,7 @@ HTML에는 다음 블록이 있어야 한다.
 2. 조사 후보 수와 상태별 KPI
 3. PASS/NEAR MATCH/FAIL/UNVERIFIED 요약 표
 4. 후보별 구독자, 댓글 합계, 평균 조회수, 최근 영상 3개 링크
-5. 추천 이유, 예상 시청자, 기존 소개 방식, 콘텐츠 제안, 광고 경험의 단계별 근거 또는 `근거없음`/`확인불가`, 주의점
+5. 추천 이유, 예상 시청자, 기존 소개 방식, 콘텐츠 제안, 광고 경험의 단계별 근거와 검증된 광고 영상별 클릭 가능한 링크 또는 `근거없음`/`확인불가`, 주의점
 6. 상위 추천, 주요 탈락 원인, 다음 행동, 방법론·한계
 
 렌더링 뒤 Browser Use로 로컬 파일을 열어 다음을 확인한다.

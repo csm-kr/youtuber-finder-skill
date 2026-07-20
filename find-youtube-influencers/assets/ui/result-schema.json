@@ -41,6 +41,33 @@
           "product_style": { "type": "string" },
           "content_idea": { "type": "string" },
           "advertising_detail": { "type": "string" },
+          "advertising_evidence": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "video_title": { "type": "string" },
+                "video_url": { "type": "string", "pattern": "^https://(?:[^/]+\\.)?(?:youtube\\.com|youtu\\.be)/" },
+                "source": {
+                  "type": ["string", "null"],
+                  "enum": ["title", "youtube_paid_promotion", "expanded_description", "captions", "video_overlay", null]
+                },
+                "exact_text": { "type": ["string", "null"] },
+                "relationship_type": {
+                  "type": "string",
+                  "enum": ["PAID", "IN_KIND", "AFFILIATE", "UNSPECIFIED", "OTHER"]
+                },
+                "timestamp_seconds": { "type": ["number", "null"], "minimum": 0 },
+                "checked_at": { "type": "string" }
+              },
+              "required": [
+                "video_title", "video_url", "source", "exact_text", "relationship_type",
+                "timestamp_seconds", "checked_at"
+              ],
+              "additionalProperties": false
+            }
+          },
           "cautions": { "type": "string" },
           "reason": { "type": ["string", "null"] },
           "videos": {
@@ -66,7 +93,7 @@
           "latest_upload", "advertising_experience", "evidence_completeness", "score",
           "score_label", "checked_at", "fit_summary", "recommendation_reason",
           "audience_summary", "product_style", "content_idea", "advertising_detail",
-          "cautions", "reason", "videos"
+          "advertising_evidence", "cautions", "reason", "videos"
         ],
         "additionalProperties": false
       }
