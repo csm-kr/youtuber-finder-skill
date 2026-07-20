@@ -137,6 +137,9 @@ test('results UI explains evidence completeness, links ad videos, and uses a hal
   assert.match(uiSource, /구독자 대비/);
   assert.match(uiSource, /rate\.toFixed\(1\)/);
   assert.match(uiSource, /fmtCount/);
+  assert.match(uiSource, /min-width:1190px/);
+  assert.equal((uiSource.match(/110px 115px/g) || []).length, 2);
+  assert.doesNotMatch(uiSource, /110px 165px/);
 });
 
 test('public run exposes the cumulative PASS target', () => {
