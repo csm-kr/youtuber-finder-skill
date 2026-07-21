@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { buildPrompt, mergeProjectUiResults, publicRun, scoredCandidateToUi, updateProjectExecution, updateProjectLiveCounts } = require('./server');
-const { estimateProgress } = require('./progress-estimate');
+const { DEFAULT_ESTIMATED_TOTAL_MS, estimateProgress, reviseEstimatedTotal } = require('./progress-estimate');
 
 test('initial research action does not reference expansion-only state', () => {
   const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
@@ -158,26 +158,67 @@ test('public run exposes the cumulative PASS target', () => {
   assert.equal(payload.baselineCandidateCount, 10);
 });
 
-test('progress estimate reports elapsed time and a positive remaining estimate', () => {
+test('running progress updates elapsed time using the current stable total estimate', () => {
   const steps = [
     { key: 'connection', name: 'Codex CLI 연결' },
     { key: 'criteria', name: '확정 기준 전달' },
     { key: 'discovery', name: '공개 웹 후보 검색' },
     { key: 'verification', name: 'YouTube 직접 검증' }
   ];
-  const result = estimateProgress({
+  const options = {
     steps,
     statuses: { connection: 'completed', criteria: 'completed', discovery: 'completed', verification: 'active' },
     candidateCount: 2,
     runStatus: 'running',
     startedAt: '2026-07-20T00:00:00.000Z',
+    estimatedTotalMs: 18 * 60 * 1000
+  };
+  const early = estimateProgress(Object.assign({}, options, {
+    now: Date.parse('2026-07-20T00:02:00.000Z')
+  }));
+  const later = estimateProgress(Object.assign({}, options, {
     now: Date.parse('2026-07-20T00:10:00.000Z')
+  }));
+
+  assert.equal(later.phaseLabel, 'YouTube 직접 검증');
+  assert.ok(later.progress > 15 && later.progress < 100);
+  assert.equal(early.estimatedTotalMs, 18 * 60 * 1000);
+  assert.equal(later.estimatedTotalMs, early.estimatedTotalMs);
+  assert.equal(early.timeLabel, '경과 2분 0초 · 전체 예상 약 18분');
+  assert.equal(later.timeLabel, '경과 10분 0초 · 전체 예상 약 18분');
+});
+
+test('total estimate is reviewed at most once a minute and moves by at most two minutes', () => {
+  const startedAt = Date.parse('2026-07-20T00:00:00.000Z');
+  const first = reviseEstimatedTotal({
+    currentEstimatedTotalMs: DEFAULT_ESTIMATED_TOTAL_MS,
+    lastReviewedAt: startedAt,
+    elapsedMs: 60 * 1000,
+    progress: 60,
+    runStatus: 'running',
+    now: startedAt + 60 * 1000
+  });
+  const tooSoon = reviseEstimatedTotal({
+    currentEstimatedTotalMs: first.estimatedTotalMs,
+    lastReviewedAt: first.reviewedAt,
+    elapsedMs: 90 * 1000,
+    progress: 80,
+    runStatus: 'running',
+    now: startedAt + 90 * 1000
+  });
+  const second = reviseEstimatedTotal({
+    currentEstimatedTotalMs: tooSoon.estimatedTotalMs,
+    lastReviewedAt: tooSoon.reviewedAt,
+    elapsedMs: 120 * 1000,
+    progress: 80,
+    runStatus: 'running',
+    now: startedAt + 120 * 1000
   });
 
-  assert.equal(result.phaseLabel, 'YouTube 직접 검증');
-  assert.ok(result.progress > 15 && result.progress < 100);
-  assert.ok(result.remainingMs > 0);
-  assert.match(result.timeLabel, /경과 10분 0초 · 예상 약 .* 남음/);
+  assert.equal(first.estimatedTotalMs, 18 * 60 * 1000);
+  assert.equal(tooSoon.estimatedTotalMs, first.estimatedTotalMs);
+  assert.equal(tooSoon.reviewedAt, first.reviewedAt);
+  assert.equal(second.estimatedTotalMs, 16 * 60 * 1000);
 });
 
 test('completed progress reports exact elapsed duration', () => {
@@ -186,7 +227,8 @@ test('completed progress reports exact elapsed duration', () => {
     statuses: { result: 'completed' },
     runStatus: 'completed',
     startedAt: '2026-07-20T00:00:00.000Z',
-    finishedAt: '2026-07-20T00:23:00.000Z'
+    finishedAt: '2026-07-20T00:23:00.000Z',
+    now: Date.parse('2026-07-21T00:00:00.000Z')
   });
 
   assert.equal(result.progress, 100);

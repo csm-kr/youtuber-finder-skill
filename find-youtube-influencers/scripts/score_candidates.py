@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -310,6 +311,38 @@ def evaluate_candidate(
         elif actual < required:
             add_failure(failures, metric_name, actual, required, "minimum")
 
+    average_views = decimal_value(result.get("average_views"), "average_views")
+    average_views_subscriber_ratio = None
+    if average_views is not None and subscriber is not None:
+        if subscriber > 0:
+            average_views_subscriber_ratio = average_views / subscriber
+        else:
+            issues.append(
+                "average_views_subscriber_ratio is undefined because subscriber_count is zero"
+            )
+    result["average_views_subscriber_ratio"] = quantize(
+        average_views_subscriber_ratio, "0.0001"
+    )
+
+    ratio_gate_name = "minimum_average_views_subscriber_ratio"
+    ratio_required = decimal_value(criteria.get(ratio_gate_name), ratio_gate_name)
+    if ratio_required is not None:
+        if ratio_required < 0:
+            raise InputError(f"{ratio_gate_name} cannot be negative")
+        if average_views_subscriber_ratio is None:
+            issues.append(
+                "average_views_subscriber_ratio cannot be verified for required gate "
+                f"{ratio_gate_name}"
+            )
+        elif average_views_subscriber_ratio < ratio_required:
+            add_failure(
+                failures,
+                "average_views_subscriber_ratio",
+                average_views_subscriber_ratio,
+                ratio_required,
+                "minimum",
+            )
+
     evaluation_raw = criteria.get("evaluation_date")
     evaluation_date = (
         parse_date(evaluation_raw, "evaluation_date")
@@ -472,7 +505,13 @@ def main() -> int:
     rendered = json.dumps(result, ensure_ascii=False, indent=2 if args.pretty else None)
     try:
         if args.output:
-            args.output.write_text(rendered + "\n", encoding="utf-8")
+            temporary = args.output.with_name(f".{args.output.name}.{os.getpid()}.tmp")
+            try:
+                temporary.write_text(rendered + "\n", encoding="utf-8")
+                temporary.replace(args.output)
+            finally:
+                if temporary.exists():
+                    temporary.unlink()
         else:
             print(rendered)
     except OSError as exc:

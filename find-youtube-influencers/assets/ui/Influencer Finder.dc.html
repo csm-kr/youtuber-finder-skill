@@ -178,7 +178,7 @@ button,input,textarea{font-family:inherit;}
       <span style="color:#4d4d4d;">{{progressCandidateLabel}}</span>
       <strong style="color:#0f5132;font-variant-numeric:tabular-nums;">{{progressTimeLabel}}</strong>
     </div>
-    <p style="margin:8px 0 0;color:#707070;font-size:11.5px;line-height:1.55;">한 조사 묶음의 기본 예상은 약 20분이며, 실제 단계 진행과 경과 시간을 반영해 계속 보정합니다. PASS 목표가 덜 차면 다음 묶음이 자동으로 이어져 전체 시간은 늘어날 수 있습니다.</p>
+    <p style="margin:8px 0 0;color:#707070;font-size:11.5px;line-height:1.55;">전체 예상은 약 20분에서 시작하고, 1분보다 자주 바꾸지 않습니다. 실제 진행과 2분 이상 차이가 나면 한 번에 최대 2분씩 보정하고, 경과 시간은 실시간으로 갱신합니다.</p>
   </section>
   <h2 style="font-size:20px;font-weight:800;margin:28px 0 14px;">조사 단계</h2>
   <div style="background:#ffffff;border:1px solid #e5e5e5;border-radius:16px;overflow:hidden;">
@@ -529,7 +529,27 @@ class Component extends DCLogic {
     this.checkServer();
     this.loadProjects();
     this._progressT=setInterval(()=>{
-      if (this.state.run && ['starting','running'].includes(this.state.runStatus)) this.setState({clockNow:Date.now()});
+      if (!this.state.run || !['starting','running'].includes(this.state.runStatus)) return;
+      this.setState(s=>{
+        const now=Date.now();
+        const run=s.run||{};
+        const startedAt=new Date(run.startedAt||0).getTime();
+        const elapsedMs=Number.isFinite(startedAt)&&startedAt>0?Math.max(0,now-startedAt):0;
+        const allCandidates=Array.isArray(s.dynamicCandidates)?s.dynamicCandidates.length:0;
+        const candidateCount=Math.min(5,Math.max(0,allCandidates-Number(run.baselineCandidateCount||0)));
+        const steps=Object.keys(YouTubeInfluencerProgress.STAGE_WEIGHTS).map(key=>({key}));
+        const progress=YouTubeInfluencerProgress.progressPercent(steps,s.progressEvidence,candidateCount,s.runStatus);
+        const revision=YouTubeInfluencerProgress.reviseEstimatedTotal({
+          currentEstimatedTotalMs:run.estimatedTotalMs,
+          lastReviewedAt:run.estimateReviewedAt,
+          elapsedMs,progress,runStatus:s.runStatus,now
+        });
+        const next={clockNow:now};
+        if(revision.reviewedAt!==run.estimateReviewedAt||revision.estimatedTotalMs!==run.estimatedTotalMs) {
+          next.run=Object.assign({},run,{estimatedTotalMs:revision.estimatedTotalMs,estimateReviewedAt:revision.reviewedAt});
+        }
+        return next;
+      });
     },1000);
   }
   componentWillUnmount(){
@@ -615,6 +635,7 @@ class Component extends DCLogic {
         confirmationMessage:activeRun?'진행 중인 프로젝트의 실행 화면으로 돌아왔습니다.':'저장된 프로젝트 결과를 불러왔습니다.',
         isExpansion:batchNumber>1,batchNumber,targetPassCount:Math.max(1,Number((activeRun&&activeRun.targetPassCount)||project.target_pass_count||(project.criteria&&project.criteria.result_count)||5)),
         noProgressStreak:0,autoExpansion:false,startedAt:activeRun&&activeRun.startedAt,
+        estimatedTotalMs:YouTubeInfluencerProgress.DEFAULT_ESTIMATED_TOTAL_MS,estimateReviewedAt:activeRun?new Date(activeRun.startedAt||0).getTime():null,
         finishedAt:activeRun&&activeRun.finishedAt,baselineCandidateCount:activeRun?Number(activeRun.baselineCandidateCount||0):0};
       if(activeRun) {
         this.setState({run,screen:'progress',mode:'explore',dynamicCandidates:candidates,reportPath:project.report_url||result.report_path||null,
@@ -1351,14 +1372,17 @@ class Component extends DCLogic {
         next.announce='현재 조사 묶음이 완료되었습니다. PASS 목표를 확인하고 있습니다.';
       } else if (event.type==='server.failed'||event.type==='turn.failed'||event.type==='error') {
         const message=event.message||event.error||'Codex CLI 실행에 실패했습니다.';
+        const finishedAt=event.finished_at||event.emitted_at||new Date().toISOString();
         if(s.run&&s.run.autoExpansion&&Array.isArray(s.dynamicCandidates)) {
           next.runStatus='completed';next.screen='results';next.autoStopReason='자동 추가 조사를 계속하지 못했습니다: '+message;
+          next.run=Object.assign({},next.run||s.run||{},{finishedAt});
           next.announce='기존 결과를 유지하고 결과 화면으로 이동했습니다.';
         } else {
-          next.runStatus='failed';next.runError=message;next.announce='조사 실행에 실패했습니다. 화면의 오류 내용을 확인해 주세요.';
+          next.runStatus='failed';next.runError=message;next.run=Object.assign({},next.run||s.run||{},{finishedAt});next.announce='조사 실행에 실패했습니다. 화면의 오류 내용을 확인해 주세요.';
         }
       } else if (event.type==='server.cancelled') {
         next.runStatus='cancelled'; next.runError='조사가 중지되었습니다.';
+        next.run=Object.assign({},next.run||s.run||{},{finishedAt:event.finished_at||event.emitted_at||new Date().toISOString()});
       }
       return next;
     },()=>{
@@ -1416,7 +1440,8 @@ class Component extends DCLogic {
     const run = { runId:null, criteria, tokens:this.criteriaTokens(criteria), rawQuery:this.state.input,
       confirmationMessage:this.state.review.message||'',isExpansion:false,batchNumber:1,targetPassCount:Math.min(5,Math.max(1,Number(criteria.result_count||5))),
       noProgressStreak:0,autoExpansion:false,projectId:null,projectPath:null,reportUrl:null,reportAvailable:false,
-      startedAt:new Date().toISOString(),finishedAt:null,baselineCandidateCount:0 };
+      startedAt:new Date().toISOString(),finishedAt:null,baselineCandidateCount:0,
+      estimatedTotalMs:YouTubeInfluencerProgress.DEFAULT_ESTIMATED_TOTAL_MS,estimateReviewedAt:Date.now() };
     this.setState({run,screen:'progress',criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,liveCliLines:[],runStatus:'starting',runError:null,
       dynamicCandidates:null,reportPath:null,resultSummary:'',checkedAt:null,sel:null,statusFilter:null,lastAddedCount:0,autoStopReason:null,
       announce:'로컬 실행 서버에 Codex CLI 조사를 요청하고 있습니다.'});
@@ -1444,7 +1469,8 @@ class Component extends DCLogic {
     const nextTarget=automatic?currentTarget:Math.min(100,currentTarget+additionalCount);
     const batchNumber=Math.max(2,Number(currentRun.batchNumber||1)+1);
     const run=Object.assign({},currentRun,{runId:null,isExpansion:true,batchNumber,autoExpansion:Boolean(automatic),targetPassCount:nextTarget,
-      startedAt:new Date().toISOString(),finishedAt:null,baselineCandidateCount:existing.length});
+      startedAt:new Date().toISOString(),finishedAt:null,baselineCandidateCount:existing.length,
+      estimatedTotalMs:YouTubeInfluencerProgress.DEFAULT_ESTIMATED_TOTAL_MS,estimateReviewedAt:Date.now()});
     this.setState({run,screen:'progress',criteriaExpanded:false,progressEvidence:{},pipelineAudit:null,liveCliLines:[],runStatus:'starting',runError:null,
       sel:null,statusFilter:null,lastAddedCount:0,projects:this.state.projects.map(project=>project.project_id===run.projectId
         ?Object.assign({},project,{target_pass_count:nextTarget,status:'running'}):project),
@@ -1660,7 +1686,8 @@ class Component extends DCLogic {
     const batchVerifiedCount=Math.min(5,Math.max(0,counts.ALL-baselineCandidateCount));
     const progressSummary=YouTubeInfluencerProgress.estimateProgress({
       steps:progressSteps,statuses:S.progressEvidence,candidateCount:batchVerifiedCount,runStatus:S.runStatus,
-      startedAt:S.run&&S.run.startedAt,finishedAt:S.run&&S.run.finishedAt,now:S.clockNow
+      startedAt:S.run&&S.run.startedAt,finishedAt:S.run&&S.run.finishedAt,now:S.clockNow,
+      estimatedTotalMs:S.run&&S.run.estimatedTotalMs
     });
     const progressBatchLabel='조사 묶음 '+batchNumber+' · 전체 과정';
     const progressCandidateLabel='이번 묶음 검증 '+batchVerifiedCount+'/최대 5명 · PASS '+counts.PASS+'/'+activeTargetCount;
