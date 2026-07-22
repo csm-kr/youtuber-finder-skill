@@ -174,11 +174,18 @@ button,input,textarea{font-family:inherit;}
     <div role="progressbar" aria-label="전체 조사 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{progressPercent}}" style="height:12px;margin-top:14px;border-radius:999px;background:#e3ebe6;overflow:hidden;box-shadow:inset 0 1px 2px rgba(15,81,50,.08);">
       <div style="width:{{progressWidth}};height:100%;border-radius:999px;background:linear-gradient(90deg,#0f5132,#34a853);transition:width .45s ease;"></div>
     </div>
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;margin-top:11px;font-size:13px;">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-top:11px;font-size:13px;">
       <span style="color:#4d4d4d;">{{progressCandidateLabel}}</span>
-      <strong style="color:#0f5132;font-variant-numeric:tabular-nums;">{{progressTimeLabel}}</strong>
+      <div aria-label="조사 시간 정보" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;flex:1 1 390px;max-width:450px;">
+        <sc-for list="{{progressTimeItems}}" as="time" hint-placeholder-count="3">
+          <div style="min-width:0;padding:7px 9px;border:1px solid #d8e6dd;border-radius:10px;background:rgba(255,255,255,.82);">
+            <div style="color:#66736a;font-size:10.5px;font-weight:800;white-space:nowrap;">{{time.label}}</div>
+            <div style="margin-top:2px;color:#0f5132;font-size:13px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{time.value}}</div>
+          </div>
+        </sc-for>
+      </div>
     </div>
-    <p style="margin:8px 0 0;color:#707070;font-size:11.5px;line-height:1.55;">전체 예상은 약 20분에서 시작하고, 1분보다 자주 바꾸지 않습니다. 실제 진행과 2분 이상 차이가 나면 한 번에 최대 2분씩 보정하고, 경과 시간은 실시간으로 갱신합니다.</p>
+    <p style="margin:8px 0 0;color:#707070;font-size:11.5px;line-height:1.55;">전체 예상시간은 약 20분에서 시작하고, 1분보다 자주 바꾸지 않습니다. 실제 진행과 2분 이상 차이가 나면 한 번에 최대 2분씩 보정하되 경과시간보다 작아지지 않게 표시하며, 경과시간과 남은시간은 실시간으로 갱신합니다.</p>
   </section>
   <h2 style="font-size:20px;font-weight:800;margin:28px 0 14px;">조사 단계</h2>
   <div style="background:#ffffff;border:1px solid #e5e5e5;border-radius:16px;overflow:hidden;">
@@ -1691,6 +1698,11 @@ class Component extends DCLogic {
     });
     const progressBatchLabel='조사 묶음 '+batchNumber+' · 전체 과정';
     const progressCandidateLabel='이번 묶음 검증 '+batchVerifiedCount+'/최대 5명 · PASS '+counts.PASS+'/'+activeTargetCount;
+    const progressTimeItems=[
+      {label:'경과시간',value:progressSummary.elapsedLabel},
+      {label:'남은시간',value:progressSummary.remainingLabel},
+      {label:'전체 예상시간',value:progressSummary.estimatedTotalLabel}
+    ];
     const cliLines = S.run ? S.liveCliLines : [];
     const researchStillRunning=S.runStatus==='starting'||S.runStatus==='running';
     const hasAnyLiveResult=Array.isArray(S.dynamicCandidates)&&S.dynamicCandidates.length>0;
@@ -1786,7 +1798,7 @@ class Component extends DCLogic {
       // progress
       progressSteps, cliLines, cliStatus:S.runStatus==='completed'?'완료':(runFailed?'오류':'실행 중'), compactPills,
       progressPercent:progressSummary.progress,progressWidth:progressSummary.progress+'%',progressPhaseLabel:progressSummary.phaseLabel,
-      progressTimeLabel:progressSummary.timeLabel,progressBatchLabel,progressCandidateLabel,
+      progressTimeItems,progressBatchLabel,progressCandidateLabel,
       hasPipelineAudit,pipelineAuditText,pipelineAuditBg:audit&&audit.ordered?'#e6f4ea':'#fff0cf',pipelineAuditBorder:audit&&audit.ordered?'#c6e7ce':'#f0cf85',pipelineAuditFg:audit&&audit.ordered?'#137333':'#8a4f00',
       hasMore:!S.criteriaExpanded&&runTokens.length>3, moreCount:Math.max(0,runTokens.length-3),
       showCriteriaCollapse:S.criteriaExpanded&&runTokens.length>3,

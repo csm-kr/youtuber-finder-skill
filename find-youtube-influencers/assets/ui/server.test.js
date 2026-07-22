@@ -184,8 +184,21 @@ test('running progress updates elapsed time using the current stable total estim
   assert.ok(later.progress > 15 && later.progress < 100);
   assert.equal(early.estimatedTotalMs, 18 * 60 * 1000);
   assert.equal(later.estimatedTotalMs, early.estimatedTotalMs);
-  assert.equal(early.timeLabel, '경과 2분 0초 · 전체 예상 약 18분');
-  assert.equal(later.timeLabel, '경과 10분 0초 · 전체 예상 약 18분');
+  assert.equal(early.elapsedLabel, '2분 0초');
+  assert.equal(early.remainingLabel, '약 16분');
+  assert.equal(early.estimatedTotalLabel, '약 18분');
+  assert.equal(early.timeLabel, '경과시간 2분 0초 · 남은시간 약 16분 · 전체 예상시간 약 18분');
+  assert.equal(later.timeLabel, '경과시간 10분 0초 · 남은시간 약 8분 · 전체 예상시간 약 18분');
+});
+
+test('progress UI renders elapsed, remaining, and total estimate as separate metrics', () => {
+  const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
+  const uiSource = fs.readFileSync(uiPath, 'utf8');
+
+  assert.match(uiSource, /aria-label="조사 시간 정보"/);
+  assert.match(uiSource, /label:'경과시간'/);
+  assert.match(uiSource, /label:'남은시간'/);
+  assert.match(uiSource, /label:'전체 예상시간'/);
 });
 
 test('total estimate is reviewed at most once a minute and moves by at most two minutes', () => {
@@ -221,6 +234,22 @@ test('total estimate is reviewed at most once a minute and moves by at most two 
   assert.equal(second.estimatedTotalMs, 16 * 60 * 1000);
 });
 
+test('running progress never shows a total estimate earlier than the elapsed time', () => {
+  const result = estimateProgress({
+    steps: [{ key: 'reportQa', name: '보고서 브라우저 검수' }],
+    statuses: { reportQa: 'active' },
+    runStatus: 'running',
+    startedAt: '2026-07-20T00:00:00.000Z',
+    now: Date.parse('2026-07-20T00:26:53.000Z'),
+    estimatedTotalMs: 20 * 60 * 1000
+  });
+
+  assert.equal(result.elapsedLabel, '26분 53초');
+  assert.equal(result.remainingLabel, '약 1분');
+  assert.equal(result.estimatedTotalLabel, '약 28분');
+  assert.ok(result.estimatedTotalMs > result.elapsedMs);
+});
+
 test('completed progress reports exact elapsed duration', () => {
   const result = estimateProgress({
     steps: [{ key: 'result', name: '결과 정리' }],
@@ -233,7 +262,10 @@ test('completed progress reports exact elapsed duration', () => {
 
   assert.equal(result.progress, 100);
   assert.equal(result.remainingMs, 0);
-  assert.equal(result.timeLabel, '23분 0초 소요');
+  assert.equal(result.elapsedLabel, '23분 0초');
+  assert.equal(result.remainingLabel, '0초');
+  assert.equal(result.estimatedTotalLabel, '23분 0초');
+  assert.equal(result.timeLabel, '경과시간 23분 0초 · 남은시간 0초 · 전체 예상시간 23분 0초');
 });
 
 test('project updates preserve the active run cumulative PASS target', () => {

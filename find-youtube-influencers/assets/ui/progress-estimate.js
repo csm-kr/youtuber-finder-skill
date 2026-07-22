@@ -116,17 +116,25 @@
       ? finishedAt
       : (Number.isFinite(suppliedNow) ? suppliedNow : Date.now());
     const elapsed = Number.isFinite(startedAt) && startedAt > 0 ? Math.max(0, now - startedAt) : 0;
-    const estimatedTotalMs = roundToMinute(options.estimatedTotalMs || DEFAULT_ESTIMATED_TOTAL_MS);
+    const suppliedEstimatedTotalMs = roundToMinute(options.estimatedTotalMs || DEFAULT_ESTIMATED_TOTAL_MS);
+    const running = runStatus === 'starting' || runStatus === 'running';
+    const estimatedTotalMs = running
+      ? Math.max(suppliedEstimatedTotalMs, roundToMinute(elapsed + 60 * 1000))
+      : suppliedEstimatedTotalMs;
 
     let remainingMs = Math.max(0, estimatedTotalMs - elapsed);
-    let timeLabel = `경과 ${durationLabel(elapsed, true)} · 전체 예상 약 ${durationLabel(estimatedTotalMs)}`;
+    const elapsedLabel = durationLabel(elapsed, true);
+    let remainingLabel = remainingMs > 0 ? `약 ${durationLabel(remainingMs)}` : '0초';
+    let estimatedTotalLabel = `약 ${durationLabel(estimatedTotalMs)}`;
     if (runStatus === 'completed') {
       remainingMs = 0;
-      timeLabel = `${durationLabel(elapsed, true)} 소요`;
+      remainingLabel = '0초';
+      estimatedTotalLabel = elapsedLabel;
     } else if (runStatus === 'failed' || runStatus === 'cancelled') {
       remainingMs = 0;
-      timeLabel = `${durationLabel(elapsed, true)} 경과 후 종료`;
+      remainingLabel = '0초';
     }
+    const timeLabel = `경과시간 ${elapsedLabel} · 남은시간 ${remainingLabel} · 전체 예상시간 ${estimatedTotalLabel}`;
 
     const activeStep = steps.find(step => statuses[step.key] === 'active');
     const completedSteps = steps.filter(step => statuses[step.key] === 'completed');
@@ -137,8 +145,11 @@
     return {
       progress,
       elapsedMs: elapsed,
+      elapsedLabel,
       remainingMs,
+      remainingLabel,
       estimatedTotalMs,
+      estimatedTotalLabel,
       timeLabel,
       phaseLabel
     };
