@@ -116,6 +116,18 @@ function stopBackgroundBrowser(browser) {
   }
   try { process.kill(-child.pid, 'SIGTERM'); }
   catch (_) { try { child.kill('SIGTERM'); } catch (_) {} }
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(child.pid, 0);
+      sleepSync(50);
+    } catch (_) {
+      return;
+    }
+  }
+  try { process.kill(-child.pid, 'SIGKILL'); }
+  catch (_) { try { child.kill('SIGKILL'); } catch (_) {} }
+  sleepSync(100);
 }
 
 module.exports = { resolveChromeBin, startBackgroundBrowser, stopBackgroundBrowser };

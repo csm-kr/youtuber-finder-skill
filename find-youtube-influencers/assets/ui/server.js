@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 const { spawn, spawnSync } = require('child_process');
 const { resolveChromeBin, startBackgroundBrowser, stopBackgroundBrowser } = require('./background-browser');
 
@@ -20,9 +21,12 @@ const WORKSPACE = runsRelativeToWorkspace === '' || (!runsRelativeToWorkspace.st
   ? REQUESTED_WORKSPACE
   : ROOT;
 const PROJECTS_DIR = path.join(WORKSPACE, 'projects');
-const SCHEMA_PATH = path.join(ROOT, 'result-schema.json');
+const WORKER_SCHEMA_PATH = path.join(ROOT, 'worker-result-schema.json');
 const EXAMPLE_SCHEMA_PATH = path.join(ROOT, 'example-schema.json');
 const CRITERIA_SCHEMA_PATH = path.join(ROOT, 'criteria-schema.json');
+const DEFAULT_BATCH_ESTIMATE_MS = 20 * 60 * 1000;
+const MAX_RESEARCH_WORKERS = 2;
+const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3');
 function resolveCodexBin() {
   if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
   if (process.platform !== 'win32') return 'codex';
@@ -93,6 +97,11 @@ function readBody(req) {
 }
 
 function publicRun(job) {
+  const timing = job.projectDir ? projectTiming(readJsonFile(path.join(job.projectDir, 'project.json'), {}), Date.now(), job.id) : {
+    elapsedBeforeBatchMs: 0,
+    projectElapsedMs: 0,
+    estimatedBatchTotalMs: DEFAULT_BATCH_ESTIMATE_MS
+  };
   return {
     runId: job.id,
     projectId: job.projectId || null,
@@ -104,6 +113,10 @@ function publicRun(job) {
     batchNumber: job.batchNumber || 1,
     targetPassCount: Math.max(1, Number(job.targetPassCount || 5)),
     baselineCandidateCount: job.baselineCandidateCount || 0,
+    elapsedBeforeBatchMs: timing.elapsedBeforeBatchMs,
+    projectElapsedMs: timing.projectElapsedMs,
+    estimatedBatchTotalMs: timing.estimatedBatchTotalMs,
+    workerCount: Array.isArray(job.workers) ? job.workers.length : 0,
     exitCode: job.exitCode,
     error: job.error || null,
     result: job.result || job.partialResult || null
@@ -176,6 +189,54 @@ function writeJsonAtomic(filePath, value) {
   const tempPath = `${filePath}.${process.pid}-${crypto.randomBytes(3).toString('hex')}.tmp`;
   fs.writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   fs.renameSync(tempPath, filePath);
+}
+
+function executionDurationMs(execution, now = Date.now()) {
+  if (!execution || typeof execution !== 'object') return 0;
+  const startedAt = new Date(execution.started_at || 0).getTime();
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return 0;
+  const finishedAt = new Date(execution.finished_at || 0).getTime();
+  const end = Number.isFinite(finishedAt) && finishedAt >= startedAt
+    ? finishedAt
+    : (execution.status === 'running' ? now : startedAt);
+  return Math.max(0, end - startedAt);
+}
+
+function median(values) {
+  const sorted = values.filter(value => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function projectTiming(manifest, now = Date.now(), activeRunId = null) {
+  const executions = Array.isArray(manifest && manifest.executions) ? manifest.executions : [];
+  let elapsedBeforeBatchMs = 0;
+  let activeElapsedMs = 0;
+  const completedDurations = [];
+  for (const execution of executions) {
+    const duration = executionDurationMs(execution, now);
+    if (execution && execution.finished_at && ['completed', 'partial'].includes(String(execution.status || ''))) {
+      completedDurations.push(duration);
+    }
+    if (activeRunId && execution && execution.run_id === activeRunId) activeElapsedMs += duration;
+    else elapsedBeforeBatchMs += duration;
+  }
+  const recentDurations = completedDurations.slice(-3);
+  return {
+    elapsedBeforeBatchMs,
+    activeElapsedMs,
+    projectElapsedMs: elapsedBeforeBatchMs + activeElapsedMs,
+    estimatedBatchTotalMs: median(recentDurations) || DEFAULT_BATCH_ESTIMATE_MS
+  };
+}
+
+function projectWithTiming(manifest, now = Date.now()) {
+  const timing = projectTiming(manifest, now);
+  return Object.assign({}, manifest, {
+    elapsed_completed_ms: timing.projectElapsedMs,
+    estimated_batch_total_ms: timing.estimatedBatchTotalMs
+  });
 }
 
 function projectReportUrl(projectId) {
@@ -546,7 +607,7 @@ function listProjects() {
     if (!entry.isDirectory()) continue;
     const manifest = readJsonFile(path.join(PROJECTS_DIR, entry.name, 'project.json'));
     if (!manifest || manifest.project_id !== entry.name) continue;
-    projects.push(Object.assign({}, manifest, {
+    projects.push(Object.assign({}, projectWithTiming(manifest), {
       project_path: path.join(PROJECTS_DIR, entry.name),
       report_available: fs.existsSync(path.join(PROJECTS_DIR, entry.name, 'influencer-report.html'))
     }));
@@ -588,7 +649,7 @@ function projectPayload(projectId) {
   const scoredPayload = readJsonFile(path.join(projectDir, 'scored-candidates.json'));
   const scoredResult = scoredPayload ? scoredPayloadToUiResult(scoredPayload, manifest.report_url || projectReportUrl(projectId)) : null;
   return {
-    project: Object.assign({}, manifest, {
+    project: Object.assign({}, projectWithTiming(manifest), {
       project_path: projectDir,
       report_available: fs.existsSync(path.join(projectDir, 'influencer-report.html'))
     }),
@@ -605,47 +666,40 @@ function cleanupExecutionRoot(job) {
 function buildPrompt(query, criteria, runDir, options = {}) {
   const safeCriteria = JSON.stringify(criteria, null, 2);
   const excludeChannels = Array.isArray(options.excludeChannels) ? options.excludeChannels : [];
-  const expansionInstructions = options.isExpansion ? [
-    '',
-    '[Additional batch]',
-    `This is sequential batch ${Math.max(2, Number(options.batchNumber || 2))}. Return up to 5 NEW candidates that are not in the exclusion list below.`,
-    `The cumulative PASS target is ${Math.max(1, Number(options.targetPassCount || 5))}; the project currently has ${Math.max(0, Number(options.currentPassCount || 0))} PASS. Verify candidates sequentially and stop this batch as soon as the cumulative PASS target is reached, or after 5 new candidates have been verified.`,
-    'Treat matching channel URLs as duplicates. Also avoid the same channel when only the channel name matches.',
-    'Read the existing candidates.json, scored-candidates.json, final-result.json, and influencer-report.html in the project folder before discovery.',
-    'Do not reopen or re-research an existing channel unless it is necessary only to repair a clearly incomplete saved record. Do a fresh discovery pass for new candidates.',
-    'Append and de-duplicate the new verified raw records into the existing candidates.json. Then score the full cumulative candidates.json and overwrite scored-candidates.json and influencer-report.html with cumulative results.',
-    'The final schema response for this batch must contain only newly researched candidates, up to 5. The files in the project folder must contain cumulative results.',
-    '[Already shown channels — exclude]',
-    JSON.stringify(excludeChannels, null, 2)
-  ] : [];
+  const workerId = Math.max(1, Number(options.workerId || 1));
+  const candidateLimit = Math.min(3, Math.max(1, Number(options.candidateLimit || 3)));
+  const lane = String(options.searchLane || '상품 사용 맥락과 리뷰·브이로그 중심 후보').trim();
   return [
     `Read the local skill instructions completely and follow them faithfully: ${LOCAL_SKILL_PATH}`,
+    `You are isolated verification worker ${workerId} of at most ${MAX_RESEARCH_WORKERS}.`,
     'The user already confirmed the request below. Do not ask a follow-up question; apply the provided structured criteria.',
     'Use public web discovery and the official Browser Harness skill for direct YouTube verification.',
-    'A dedicated local headless Chrome instance was started for this run so Browser Harness cannot steal focus from the user\'s normal Chrome or desktop apps.',
+    'A dedicated local headless Chrome instance and isolated Browser Harness daemon were started only for this worker.',
     'BH_HOME, BH_RUNTIME_DIR, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, and BU_CDP_URL are preconfigured for that dedicated browser.',
     'Read the installed browser-harness skill completely, then invoke browser-harness with the preconfigured run daemon exactly as documented. Do not invoke the legacy browser-use command.',
     'Do not set or change BH_HOME, BROWSER_HARNESS_HOME, BH_RUNTIME_DIR, BH_RUNTIME_DIR_SHARED, BH_TMP_DIR, BH_AGENT_WORKSPACE, BU_NAME, BU_CDP_URL, or BU_CDP_WS. Do not connect to the user\'s regular Chrome, start a cloud browser, or substitute Computer Use.',
     'Do not mix longform and Shorts in one sample. If both are requested, evaluate them as separate cohorts.',
-    'Do not relax required gates. Unknown public values must remain null. Use the skill scripts for scoring and HTML rendering.',
-    'Each execution is capped at 5 candidates to reduce YouTube automation and bot-detection risk.',
-    'Execute the research in this exact order: (1) broad public-web candidate discovery, (2) verify candidates one at a time with Browser Harness, (3) immediately after each single candidate is verified, append that raw record to cumulative candidates.json and run score_candidates.py over the full cumulative file to overwrite scored-candidates.json, (4) repeat the candidate checkpoint until this batch is done, (5) run render_report.py and write influencer-report.html, (6) visually QA that exact HTML with Browser Harness, (7) return the final schema result.',
-    'Do not wait for the whole batch before the candidates.json and scored-candidates.json checkpoint. The local UI watches scored-candidates.json and must be able to show each newly verified PASS while the research phase continues.',
-    'Write each JSON checkpoint as one complete valid JSON document so the UI never reads a partial file. Do not create scored-candidates.json before candidates.json, and do not create the HTML report before scored-candidates.json.',
-    'For UI stage auditing, include the literal filename influencer-report.html in the Browser Harness command that opens the generated report for visual QA.',
-    `This is the single persistent project folder. Read previous results from it and write all research outputs directly inside it, without batch subfolders: ${runDir}`,
-    'Keep these cumulative filenames at the project-folder root: candidates.json, scored-candidates.json, influencer-report.html. Do not open the HTML report for the user or navigate the dashboard away from its UI; Browser Harness may open it only for visual QA.',
-    'Return a final JSON object that exactly matches the supplied output schema. Candidate URLs and video URLs must be URLs you actually verified.',
-    'For every verified advertising experience, copy advertising_evidence into the final candidate with one item per unique evidence video. Include video_title, video_url, source, exact_text, relationship_type, timestamp_seconds, and checked_at; do not leave verified video URLs only inside advertising_detail text.',
-    'Map NEAR MATCH to the schema status value NEAR. Use evidence_completeness values such as 완전, 부분, or 부족.',
-    'If no candidate passes, return verified NEAR/FAIL/UNVERIFIED candidates up to 5 and explain this in summary. Never fabricate candidates or metrics.',
+    'Do not relax required gates. Unknown public values must remain null. Never fabricate candidates or metrics.',
+    `Verify at most ${candidateLimit} unique candidates. Your assigned discovery lane is: ${lane}.`,
+    'Use this cost-aware order for every candidate: channel identity and subscriber gate first; then the requested recent-video sample, views/comments/recency and other cheap mandatory gates; only then perform the expensive advertising-evidence procedure.',
+    'After the cheap fields are collected, run score_candidates.py against this worker-local candidates.json. If failure_reasons already contain a decisive mandatory failure that advertising evidence cannot repair, keep the exact failure evidence, mark unperformed advertising steps NOT_CHECKED, explain the early stop in sponsorship_evidence, and skip the expensive advertising search for that candidate.',
+    `Use this deterministic command for the local pre-check: ${PYTHON_BIN} ${path.join(SKILL_ROOT, 'scripts', 'score_candidates.py')} --input ${path.join(runDir, 'candidates.json')} --pretty`,
+    'If the candidate can still PASS or NEAR, complete every advertising verification step required by the skill.',
+    'After each candidate is verified or decisively rejected, atomically replace the worker-local candidates.json with one complete valid JSON document. Keep the provided criteria object and append only your own raw candidate records.',
+    `Write only inside this isolated worker folder: ${runDir}`,
+    'Do not read or write the persistent project folder. Do not create scored-candidates.json, influencer-report.html, or final-result.json; the coordinator is their only writer.',
+    'The coordinator watches your worker-local candidates.json, de-duplicates both workers, scores cumulative data, stops peers when the PASS target is reached, and renders the final report once.',
+    'Candidate URLs and video URLs must be URLs you actually opened. Preserve advertising_evidence with one item per unique verified evidence video.',
+    'When done, return only the small worker completion JSON required by the supplied output schema. candidate_count is the number of raw records currently in your candidates.json.',
     '',
     '[Confirmed user request]',
     query,
     '',
     '[Structured criteria]',
     safeCriteria,
-    ...expansionInstructions
+    '',
+    '[Already researched or assigned elsewhere — exclude by URL first and name second]',
+    JSON.stringify(excludeChannels, null, 2)
   ].join('\n');
 }
 
@@ -712,15 +766,22 @@ function inspectPipelineArtifact(filePath, kind) {
 
 function observePipelineArtifacts(job) {
   const pipeline = inspectPipelineArtifacts(job);
-  if (pipeline.artifacts.candidates.valid) {
+  const changed = name => {
+    const current = pipeline.artifacts[name];
+    const baseline = job.artifactBaseline && job.artifactBaseline[name];
+    if (!current || !current.valid) return false;
+    if (!baseline || !baseline.valid) return true;
+    return current.modified_at !== baseline.modified_at || current.size !== baseline.size;
+  };
+  if (changed('candidates')) {
     markPipelineStage(job, 'discovery', '공개 웹 후보 수집이 완료되었습니다.');
     markPipelineStage(job, 'verification', 'YouTube 직접 검증 데이터가 후보 원장에 저장되었습니다.');
     markPipelineStage(job, 'candidates', '검증 후보 원장 candidates.json 생성을 확인했습니다.');
   }
-  if (pipeline.artifacts.scored.valid) {
+  if (changed('scored')) {
     markPipelineStage(job, 'scoring', '계산·분류 결과 scored-candidates.json 생성을 확인했습니다.');
   }
-  if (pipeline.artifacts.report.valid) {
+  if (changed('report')) {
     markPipelineStage(job, 'reporting', 'HTML 보고서 influencer-report.html 생성을 확인했습니다.');
   }
 }
@@ -790,6 +851,7 @@ function emitLiveScoredResult(job) {
 
 function pollResearchArtifacts(job) {
   if (!job || !job.runDir || !job.pipelineStageStatus) return;
+  syncWorkerShards(job);
   observePipelineArtifacts(job);
   emitLiveScoredResult(job);
 }
@@ -844,24 +906,25 @@ function buildCriteriaPrompt(query) {
   ].join('\n');
 }
 
-function parseJsonLines(job, chunk, streamName) {
-  job[streamName] += chunk.toString('utf8');
-  const lines = job[streamName].split(/\r?\n/);
-  job[streamName] = lines.pop() || '';
+function parseJsonLines(job, chunk, streamName, worker = null) {
+  const holder = worker || job;
+  holder[streamName] = String(holder[streamName] || '') + chunk.toString('utf8');
+  const lines = holder[streamName].split(/\r?\n/);
+  holder[streamName] = lines.pop() || '';
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     if (streamName === 'stdoutBuffer') {
       try {
         const event = JSON.parse(line);
-        const normalized = Object.assign({ source: 'codex' }, event);
+        const normalized = Object.assign({ source: 'codex' }, worker ? { worker_id: worker.id } : {}, event);
         emit(job, normalized);
         observePipelineEvent(job, normalized);
       } catch (_) {
-        emit(job, { type: 'codex.stdout', source: 'codex', text: line.slice(0, 2000) });
+        emit(job, Object.assign({ type: 'codex.stdout', source: 'codex', text: line.slice(0, 2000) }, worker ? { worker_id: worker.id } : {}));
       }
     } else {
-      emit(job, { type: 'codex.stderr', source: 'codex', text: line.slice(0, 2000) });
+      emit(job, Object.assign({ type: 'codex.stderr', source: 'codex', text: line.slice(0, 2000) }, worker ? { worker_id: worker.id } : {}));
     }
   }
 }
@@ -963,21 +1026,435 @@ function cleanupExternalBrowserRuntime(browserRuntimeDir) {
   try { fs.rmSync(resolved, { recursive: true, force: true }); } catch (_) {}
 }
 
-function cleanupBrowserResources(job) {
-  if (!job || job.browserResourcesCleaned) return;
-  job.browserResourcesCleaned = true;
-  if (job.browserEnv) {
+function createWorkerBrowserContext(executionRoot, workerNumber) {
+  const workerRoot = path.join(executionRoot, 'workers', `worker-${workerNumber}`);
+  const browserRunHome = path.join(workerRoot, '.browser-harness');
+  const browserRuntimeDir = createBrowserRuntimeDir(browserRunHome);
+  const browserTmpDir = path.join(browserRunHome, 'tmp');
+  const browserWorkspaceDir = path.join(browserRunHome, 'agent-workspace');
+  fs.mkdirSync(browserRuntimeDir, { recursive: true });
+  fs.mkdirSync(browserTmpDir, { recursive: true });
+  fs.mkdirSync(browserWorkspaceDir, { recursive: true });
+  let backgroundBrowser;
+  let browserEnv;
+  try {
+    backgroundBrowser = startBackgroundBrowser({ profileDir: path.join(browserRunHome, 'chrome-profile') });
+    browserEnv = Object.assign(withoutBrowserHarnessRunEnv(), {
+      BROWSER_HARNESS_BIN,
+      BH_HOME: browserRunHome,
+      BROWSER_HARNESS_HOME: browserRunHome,
+      BH_RUNTIME_DIR: browserRuntimeDir,
+      BH_RUNTIME_DIR_SHARED: '0',
+      BH_TMP_DIR: browserTmpDir,
+      BH_AGENT_WORKSPACE: browserWorkspaceDir,
+      BU_NAME: `youtube-worker-${workerNumber}-${crypto.randomBytes(4).toString('hex')}`,
+      BU_CDP_URL: backgroundBrowser.cdpUrl
+    });
+    const browserRuntime = prepareBrowserRuntime(browserEnv, browserRuntimeDir);
+    return {
+      id: `worker-${workerNumber}`,
+      number: workerNumber,
+      workerRoot,
+      candidatesPath: path.join(workerRoot, 'candidates.json'),
+      outputPath: path.join(workerRoot, 'worker-result.json'),
+      backgroundBrowser,
+      browserEnv,
+      browserRuntimeDir,
+      browserRuntime,
+      resourcesCleaned: false,
+      stdoutBuffer: '',
+      stderrBuffer: '',
+      shardSignature: null,
+      child: null,
+      settled: false,
+      exitCode: null,
+      error: null,
+      outcome: null
+    };
+  } catch (error) {
+    if (browserEnv) {
+      spawnSync(BROWSER_HARNESS_BIN, ['--reload'], {
+        cwd: WORKSPACE,
+        env: browserEnv,
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+        shell: BROWSER_HARNESS_NEEDS_SHELL
+      });
+    }
+    stopBackgroundBrowser(backgroundBrowser);
+    cleanupExternalBrowserRuntime(browserRuntimeDir);
+    throw error;
+  }
+}
+
+function cleanupBrowserContext(context) {
+  if (!context || context.resourcesCleaned) return;
+  context.resourcesCleaned = true;
+  if (context.browserEnv) {
     spawnSync(BROWSER_HARNESS_BIN, ['--reload'], {
       cwd: WORKSPACE,
-      env: job.browserEnv,
+      env: context.browserEnv,
       encoding: 'utf8',
       timeout: 5000,
       windowsHide: true,
       shell: BROWSER_HARNESS_NEEDS_SHELL
     });
   }
-  stopBackgroundBrowser(job.backgroundBrowser);
-  cleanupExternalBrowserRuntime(job.browserRuntimeDir);
+  stopBackgroundBrowser(context.backgroundBrowser);
+  cleanupExternalBrowserRuntime(context.browserRuntimeDir);
+}
+
+function cleanupBrowserResources(job) {
+  if (!job || job.browserResourcesCleaned) return;
+  job.browserResourcesCleaned = true;
+  for (const worker of Array.isArray(job.workers) ? job.workers : []) cleanupBrowserContext(worker);
+  if (job.browserEnv || job.backgroundBrowser) cleanupBrowserContext(job);
+}
+
+function candidateKeys(candidate) {
+  return [
+    String((candidate && (candidate.channel_url || candidate.url)) || '').trim().toLowerCase().replace(/\/+$/, ''),
+    String((candidate && (candidate.channel_name || candidate.name)) || '').trim().toLowerCase()
+  ].filter(Boolean);
+}
+
+function candidateKeySet(value) {
+  const keys = new Set();
+  for (const candidate of candidateArray(value)) candidateKeys(candidate).forEach(key => keys.add(key));
+  return keys;
+}
+
+function upsertCandidates(existing, incoming) {
+  const result = candidateArray(existing).filter(candidate => candidate && typeof candidate === 'object').map(candidate => Object.assign({}, candidate));
+  const keyToIndex = new Map();
+  result.forEach((candidate, index) => candidateKeys(candidate).forEach(key => keyToIndex.set(key, index)));
+  let addedCount = 0;
+  let updatedCount = 0;
+  for (const candidate of candidateArray(incoming)) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const keys = candidateKeys(candidate);
+    if (!keys.length) continue;
+    const existingIndex = keys.map(key => keyToIndex.get(key)).find(index => index != null);
+    if (existingIndex == null) {
+      const index = result.length;
+      result.push(candidate);
+      keys.forEach(key => keyToIndex.set(key, index));
+      addedCount += 1;
+    } else {
+      result[existingIndex] = Object.assign({}, result[existingIndex], candidate);
+      candidateKeys(result[existingIndex]).forEach(key => keyToIndex.set(key, existingIndex));
+      updatedCount += 1;
+    }
+  }
+  return { candidates: result, addedCount, updatedCount };
+}
+
+function runProjectScoring(job) {
+  const candidatesPath = path.join(job.projectDir, 'candidates.json');
+  const scoredPath = path.join(job.projectDir, 'scored-candidates.json');
+  const result = spawnSync(PYTHON_BIN, [
+    path.join(SKILL_ROOT, 'scripts', 'score_candidates.py'),
+    '--input', candidatesPath,
+    '--output', scoredPath,
+    '--pretty'
+  ], {
+    cwd: SKILL_ROOT,
+    encoding: 'utf8',
+    timeout: 120000,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+    shell: false
+  });
+  if (result.error || result.status !== 0) {
+    const details = String(result.stderr || result.stdout || (result.error && result.error.message) || '').trim().slice(0, 2000);
+    throw new Error(`누적 후보 점수 계산에 실패했습니다.${details ? ` ${details}` : ''}`);
+  }
+  const payload = readJsonFile(scoredPath);
+  if (!payload || !Array.isArray(payload.candidates)) throw new Error('누적 점수 결과 JSON이 올바르지 않습니다.');
+  return payload;
+}
+
+function renderProjectReport(job, scoredPayload) {
+  const counts = scoredPayload.summary && scoredPayload.summary.status_counts ? scoredPayload.summary.status_counts : {};
+  const passCount = Number(counts.PASS || 0);
+  const candidateCount = candidateArray(scoredPayload).length;
+  const passCandidates = candidateArray(scoredPayload).filter(candidate => candidate.status === 'PASS');
+  const candidatePayloadPath = path.join(job.projectDir, 'candidates.json');
+  const candidatePayload = readJsonFile(candidatePayloadPath, { criteria: job.project.criteria || {}, candidates: [] });
+  const existingMetadata = candidatePayload.report_metadata && typeof candidatePayload.report_metadata === 'object'
+    ? candidatePayload.report_metadata
+    : {};
+  const generatedAt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const metadata = Object.assign({}, existingMetadata, {
+    title: existingMetadata.title || `${job.project.title || '유튜버'} 누적 조사`,
+    criteria_summary: existingMetadata.criteria_summary || String(job.project.query || '').replace(/\s+/g, ' ').trim(),
+    generated_at: generatedAt,
+    researched_candidate_count: candidateCount,
+    conclusion: `누적 검증 후보 ${candidateCount}명 중 필수 조건 PASS는 ${passCount}명입니다.`,
+    top_recommendations: passCandidates.slice(0, 3).map(candidate => `${candidate.channel_name || '채널명 확인 불가'} — 모든 필수 게이트 통과`),
+    failure_summary: [
+      `NEAR MATCH ${Number(counts['NEAR MATCH'] || 0)}명 · FAIL ${Number(counts.FAIL || 0)}명 · UNVERIFIED ${Number(counts.UNVERIFIED || 0)}명`
+    ],
+    next_actions: passCount
+      ? ['PASS 상위 후보의 최신 공개 수치와 협업 가능 여부를 연락 직전에 다시 확인합니다.']
+      : ['필수 조건을 유지할지, 가장 자주 미달한 게이트를 완화할지 검토합니다.'],
+    methodology_notes: [
+      `최대 ${MAX_RESEARCH_WORKERS}개의 격리된 Browser Harness 검증 워커를 사용하고, 서버가 후보 병합·점수 계산·최종 보고서를 단일 순서로 처리했습니다.`,
+      `${generatedAt} 기준 공개 YouTube 채널·영상 페이지를 직접 확인했습니다.`
+    ]
+  });
+  candidatePayload.report_metadata = metadata;
+  writeJsonAtomic(candidatePayloadPath, candidatePayload);
+  scoredPayload.report_metadata = metadata;
+  const scoredPath = path.join(job.projectDir, 'scored-candidates.json');
+  writeJsonAtomic(scoredPath, scoredPayload);
+  const reportPath = path.join(job.projectDir, 'influencer-report.html');
+  const rendered = spawnSync(PYTHON_BIN, [
+    path.join(SKILL_ROOT, 'scripts', 'render_report.py'),
+    '--input', scoredPath,
+    '--output', reportPath
+  ], {
+    cwd: SKILL_ROOT,
+    encoding: 'utf8',
+    timeout: 120000,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+    shell: false
+  });
+  if (rendered.error || rendered.status !== 0) {
+    const details = String(rendered.stderr || rendered.stdout || (rendered.error && rendered.error.message) || '').trim().slice(0, 2000);
+    throw new Error(`최종 HTML 보고서 생성에 실패했습니다.${details ? ` ${details}` : ''}`);
+  }
+  return reportPath;
+}
+
+function runReportQa(job, worker, reportPath) {
+  if (!worker || !worker.browserEnv || !reportPath) return false;
+  const recordingName = `youtube-report-${job.id}`.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 100);
+  const script = [
+    `start_recording(${JSON.stringify(recordingName)})`,
+    'try:',
+    `    new_tab(${JSON.stringify(pathToFileURL(reportPath).href)})`,
+    '    wait_for_load()',
+    '    info = page_info()',
+    '    body_chars = js("document.body ? document.body.innerText.length : 0")',
+    '    links = js("document.querySelectorAll(\\"a\\").length")',
+    '    print({"page": info, "body_chars": body_chars, "links": links})',
+    'finally:',
+    '    stop_recording()'
+  ].join('\n');
+  const result = spawnSync(BROWSER_HARNESS_BIN, [], {
+    cwd: worker.workerRoot,
+    env: Object.assign({}, worker.browserEnv, {
+      BH_RUNTIME_DIR: worker.browserRuntime.runtimeDir,
+      BH_RUNTIME_DIR_SHARED: worker.browserRuntime.runtimeShared
+    }),
+    input: script,
+    encoding: 'utf8',
+    timeout: 60000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+    shell: BROWSER_HARNESS_NEEDS_SHELL
+  });
+  if (result.error || result.status !== 0) {
+    const details = String(result.stderr || result.stdout || (result.error && result.error.message) || '').trim().slice(0, 1200);
+    emit(job, { type: 'server.qa_warning', source: 'server', message: `HTML 시각 검수를 완료하지 못했습니다.${details ? ` ${details}` : ''}` });
+    return false;
+  }
+  emit(job, { type: 'server.qa', source: 'server', message: '격리 브라우저에서 최종 HTML 제목·본문·링크 렌더링을 확인했습니다.' });
+  return true;
+}
+
+function terminateChildTree(child, signal = 'SIGTERM') {
+  if (!child || !child.pid || child.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true
+    });
+    return;
+  }
+  try { process.kill(-child.pid, signal); }
+  catch (_) { try { child.kill(signal); } catch (_) {} }
+}
+
+function syncWorkerShard(job, worker) {
+  let raw;
+  let payload;
+  try {
+    raw = fs.readFileSync(worker.candidatesPath, 'utf8');
+    payload = JSON.parse(raw);
+  } catch (_) {
+    return false;
+  }
+  const signature = crypto.createHash('sha1').update(raw).digest('hex');
+  if (signature === worker.shardSignature) return false;
+  worker.shardSignature = signature;
+  const incoming = candidateArray(payload)
+    .filter(candidate => !candidateKeys(candidate).some(key => job.baselineCandidateKeys.has(key)))
+    .slice(0, worker.candidateLimit);
+  if (!incoming.length) return false;
+  const projectPath = path.join(job.projectDir, 'candidates.json');
+  const existingPayload = readJsonFile(projectPath, {
+    criteria: job.project.criteria || {},
+    candidates: []
+  });
+  if (!existingPayload.criteria || typeof existingPayload.criteria !== 'object') existingPayload.criteria = job.project.criteria || {};
+  const merged = upsertCandidates(existingPayload, incoming);
+  if (!merged.addedCount && !merged.updatedCount) return false;
+  existingPayload.candidates = merged.candidates;
+  writeJsonAtomic(projectPath, existingPayload);
+  markPipelineStage(job, 'discovery', '두 검색 축에서 공개 웹 후보를 병렬 수집했습니다.');
+  markPipelineStage(job, 'verification', '격리된 Browser Harness 워커가 YouTube 직접 검증 레코드를 저장했습니다.', 'active');
+  markPipelineStage(job, 'candidates', '워커 shard를 중복 제거하여 누적 후보 원장에 반영했습니다.');
+  const scored = runProjectScoring(job);
+  markPipelineStage(job, 'scoring', '서버가 누적 후보를 단일 순서로 계산·분류했습니다.');
+  emitLiveScoredResult(job);
+  emit(job, {
+    type: 'server.worker_checkpoint',
+    source: 'server',
+    worker_id: worker.id,
+    added_count: merged.addedCount,
+    updated_count: merged.updatedCount,
+    candidate_count: candidateArray(scored).length
+  });
+  const passCount = candidateArray(scored).filter(candidate => candidate.status === 'PASS').length;
+  if (passCount >= job.targetPassCount && !job.targetReached) {
+    job.targetReached = true;
+    emit(job, {
+      type: 'server.target_reached',
+      source: 'server',
+      pass_count: passCount,
+      target_pass_count: job.targetPassCount,
+      message: '누적 PASS 목표를 충족해 남은 워커를 안전하게 종료합니다.'
+    });
+    for (const peer of job.workers) {
+      if (!peer.settled && peer.child) {
+        peer.stoppedForTarget = true;
+        terminateChildTree(peer.child);
+      }
+    }
+  }
+  return true;
+}
+
+function syncWorkerShards(job) {
+  if (!job || !Array.isArray(job.workers) || job.shardSyncing) return;
+  job.shardSyncing = true;
+  try {
+    for (const worker of job.workers) syncWorkerShard(job, worker);
+  } catch (error) {
+    if (job.lastShardError !== error.message) {
+      job.lastShardError = error.message;
+      emit(job, { type: 'server.checkpoint_warning', source: 'server', message: error.message });
+    }
+  } finally {
+    job.shardSyncing = false;
+  }
+}
+
+function batchUiResult(job, scoredPayload) {
+  const cumulative = scoredPayloadToUiResult(scoredPayload, job.reportUrl);
+  const candidates = cumulative.candidates.filter(candidate => !candidateKeys(candidate).some(key => job.baselineCandidateKeys.has(key)));
+  const passCount = cumulative.candidates.filter(candidate => candidate.status === 'PASS').length;
+  return Object.assign({}, cumulative, {
+    status: 'completed',
+    summary: `이번 묶음 신규 검증 ${candidates.length}명 · 누적 후보 ${cumulative.candidates.length}명 · PASS ${passCount}/${job.targetPassCount}`,
+    candidates
+  });
+}
+
+function finalizeResearchRun(job) {
+  if (!job || job.finalizing || job.status === 'cancelled') return;
+  job.finalizing = true;
+  stopResearchArtifactPolling(job);
+  syncWorkerShards(job);
+  try {
+    let scored = runProjectScoring(job);
+    const reportPath = renderProjectReport(job, scored);
+    scored = readJsonFile(path.join(job.projectDir, 'scored-candidates.json'), scored);
+    markPipelineStage(job, 'reporting', '누적 점수 결과로 최종 HTML 보고서를 한 번 생성했습니다.');
+    const qaPassed = runReportQa(job, job.workers.find(worker => worker.browserEnv), reportPath);
+    if (qaPassed) markPipelineStage(job, 'reportQa', '격리 브라우저에서 최종 HTML 보고서 검수가 완료되었습니다.');
+    job.result = batchUiResult(job, scored);
+    job.result.report_path = job.reportUrl;
+    job.projectResult = mergeProjectResult(job.projectDir, job.result, job.reportUrl);
+    markPipelineStage(job, 'result', '병렬 워커 결과를 중복 제거해 프로젝트 최종 결과에 반영했습니다.');
+    observePipelineArtifacts(job);
+    const pipeline = inspectPipelineArtifacts(job);
+    emit(job, { type: 'server.pipeline', source: 'server', pipeline });
+    emit(job, {
+      type: 'server.result',
+      source: 'server',
+      result: job.result,
+      project_id: job.projectId,
+      project_path: job.projectDir,
+      report_url: job.reportUrl
+    });
+    job.finishedAt = new Date().toISOString();
+    const workerFailed = job.workers.some(worker => worker.error || (worker.exitCode !== 0 && !worker.stoppedForTarget));
+    job.exitCode = workerFailed ? 1 : 0;
+    job.status = workerFailed ? 'partial' : 'completed';
+    updateProjectExecution(job, job.status);
+    const latestProject = readJsonFile(path.join(job.projectDir, 'project.json'), {});
+    const timing = projectTiming(latestProject, new Date(job.finishedAt).getTime(), job.id);
+    emit(job, {
+      type: 'server.completed',
+      source: 'server',
+      exit_code: job.exitCode,
+      status: job.status,
+      project_id: job.projectId,
+      project_path: job.projectDir,
+      report_url: job.reportUrl,
+      pass_count: latestProject.pass_count || 0,
+      target_pass_count: latestProject.target_pass_count || 5,
+      candidate_count: latestProject.candidate_count || 0,
+      batch_elapsed_ms: Math.max(0, new Date(job.finishedAt).getTime() - new Date(job.startedAt).getTime()),
+      project_elapsed_ms: timing.projectElapsedMs
+    });
+  } catch (error) {
+    job.finishedAt = new Date().toISOString();
+    job.status = 'failed';
+    job.error = error.message;
+    updateProjectExecution(job, 'failed', error.message);
+    emit(job, { type: 'server.failed', source: 'server', message: error.message });
+  } finally {
+    cleanupBrowserResources(job);
+    cleanupExecutionRoot(job);
+    setTimeout(() => finishStreams(job), 100);
+  }
+}
+
+function handleWorkerClose(job, worker, code) {
+  if (worker.settled) return;
+  worker.exitCode = code;
+  worker.settled = true;
+  if (worker.stdoutBuffer.trim()) parseJsonLines(job, '\n', 'stdoutBuffer', worker);
+  if (worker.stderrBuffer.trim()) parseJsonLines(job, '\n', 'stderrBuffer', worker);
+  try {
+    worker.outcome = readJsonFile(worker.outputPath);
+    if (worker.outcome && worker.outcome.status === 'failed') worker.error = worker.outcome.summary || '워커가 조사 실패를 보고했습니다.';
+  } catch (_) {}
+  syncWorkerShards(job);
+  emit(job, {
+    type: 'server.worker_completed',
+    source: 'server',
+    worker_id: worker.id,
+    exit_code: code,
+    stopped_for_target: Boolean(worker.stoppedForTarget),
+    error: worker.error
+  });
+  if (!job.workers.every(item => item.settled)) return;
+  if (job.status === 'cancelled') {
+    if (job.cancelCleanupTimer) clearTimeout(job.cancelCleanupTimer);
+    cleanupBrowserResources(job);
+    cleanupExecutionRoot(job);
+    setTimeout(() => finishStreams(job), 100);
+    return;
+  }
+  finalizeResearchRun(job);
 }
 
 function startCodexRun(query, criteria, options = {}) {
@@ -1018,43 +1495,27 @@ function startCodexRun(query, criteria, options = {}) {
     }));
   const executionRoot = path.join(RUNS_DIR, id);
   fs.mkdirSync(executionRoot, { recursive: true });
-  const browserRunHome = path.join(executionRoot, '.browser-harness');
-  const browserRuntimeDir = createBrowserRuntimeDir(browserRunHome);
-  const browserTmpDir = path.join(browserRunHome, 'tmp');
-  const browserWorkspaceDir = path.join(browserRunHome, 'agent-workspace');
-  fs.mkdirSync(browserRuntimeDir, { recursive: true });
-  fs.mkdirSync(browserTmpDir, { recursive: true });
-  fs.mkdirSync(browserWorkspaceDir, { recursive: true });
-  let backgroundBrowser;
-  let browserEnv;
-  let browserRuntime;
+  const startedAt = new Date().toISOString();
+  const reportUrl = projectReportUrl(projectId);
+  const batchNumber = Math.max(1, Number(options.batchNumber || 1));
+  const baselineCandidateKeys = candidateKeySet(readJsonFile(path.join(projectDir, 'candidates.json'), []));
+  const workerCount = MAX_RESEARCH_WORKERS;
+  const quotas = [Math.ceil(5 / workerCount), Math.floor(5 / workerCount)];
+  const searchLanes = [
+    '상품명·사용 상황·리뷰·살림/일상 브이로그 축',
+    '인접 카테고리·경쟁 제품·협찬/유료광고·구매 가이드 축'
+  ];
+  const workers = [];
   try {
-    backgroundBrowser = startBackgroundBrowser({ profileDir: path.join(browserRunHome, 'chrome-profile') });
-    browserEnv = Object.assign(withoutBrowserHarnessRunEnv(), {
-      BROWSER_HARNESS_BIN: BROWSER_HARNESS_BIN,
-      BH_HOME: browserRunHome,
-      BROWSER_HARNESS_HOME: browserRunHome,
-      BH_RUNTIME_DIR: browserRuntimeDir,
-      BH_RUNTIME_DIR_SHARED: '0',
-      BH_TMP_DIR: browserTmpDir,
-      BH_AGENT_WORKSPACE: browserWorkspaceDir,
-      BU_NAME: `youtube-${crypto.randomBytes(6).toString('hex')}`,
-      BU_CDP_URL: backgroundBrowser.cdpUrl
-    });
-    browserRuntime = prepareBrowserRuntime(browserEnv, browserRuntimeDir);
-  } catch (error) {
-    if (browserEnv) {
-      spawnSync(BROWSER_HARNESS_BIN, ['--reload'], {
-        cwd: WORKSPACE,
-        env: browserEnv,
-        encoding: 'utf8',
-        timeout: 5000,
-        windowsHide: true,
-        shell: BROWSER_HARNESS_NEEDS_SHELL
-      });
+    for (let index = 0; index < workerCount; index += 1) {
+      const worker = createWorkerBrowserContext(executionRoot, index + 1);
+      worker.candidateLimit = quotas[index];
+      worker.searchLane = searchLanes[index];
+      writeJsonAtomic(worker.candidatesPath, { criteria, candidates: [] });
+      workers.push(worker);
     }
-    stopBackgroundBrowser(backgroundBrowser);
-    cleanupExternalBrowserRuntime(browserRuntimeDir);
+  } catch (error) {
+    workers.forEach(cleanupBrowserContext);
     project.status = 'failed';
     project.last_error = error.message;
     project.updated_at = new Date().toISOString();
@@ -1064,28 +1525,21 @@ function startCodexRun(query, criteria, options = {}) {
     }
     throw error;
   }
-  const outputPath = path.join(executionRoot, 'codex-result.json');
-  const reportUrl = projectReportUrl(projectId);
   if (options.isExpansion && targetPassCount !== currentTargetPassCount) {
     project.target_pass_count = targetPassCount;
     project.updated_at = new Date().toISOString();
     writeJsonAtomic(path.join(projectDir, 'project.json'), project);
   }
-  const prompt = buildPrompt(query, criteria, projectDir, Object.assign({}, options, { excludeChannels, currentPassCount, targetPassCount }));
   const job = {
     id,
     status: 'starting',
-    startedAt: new Date().toISOString(),
+    startedAt,
     finishedAt: null,
     exitCode: null,
     error: null,
     result: null,
     events: [],
     listeners: new Set(),
-    stdoutBuffer: '',
-    stderrBuffer: '',
-    child: null,
-    outputPath,
     runDir: projectDir,
     executionRoot,
     projectId,
@@ -1093,33 +1547,27 @@ function startCodexRun(query, criteria, options = {}) {
     project,
     reportUrl,
     isExpansion: Boolean(options.isExpansion),
-    batchNumber: Math.max(1, Number(options.batchNumber || 1)),
+    batchNumber,
     targetPassCount,
     baselineCandidateCount: storedExclusions.length,
     pipelineStageStatus: new Map(),
-    backgroundBrowser,
-    browserEnv,
-    browserRuntimeDir,
+    workers,
+    baselineCandidateKeys,
     browserResourcesCleaned: false,
     liveScoredSignature: null,
     partialResult: null,
-    artifactPoller: null
+    artifactPoller: null,
+    targetReached: false,
+    finalizing: false,
+    shardSyncing: false,
+    lastShardError: null
   };
+  job.artifactBaseline = inspectPipelineArtifacts(job).artifacts;
   runs.set(id, job);
   updateProjectExecution(job, 'running');
   startResearchArtifactPolling(job);
 
-  const args = [
-    'exec', '--json', '--ephemeral', '--color', 'never',
-    '--sandbox', CODEX_SANDBOX,
-    '-c', 'sandbox_workspace_write.network_access=true',
-    '--skip-git-repo-check',
-    '-C', WORKSPACE,
-    '--output-schema', SCHEMA_PATH,
-    '--output-last-message', outputPath,
-    '-'
-  ];
-
+  const timing = projectTiming(readJsonFile(path.join(projectDir, 'project.json'), {}), Date.now(), id);
   emit(job, {
     type: 'server.started',
     source: 'server',
@@ -1128,98 +1576,55 @@ function startCodexRun(query, criteria, options = {}) {
     batch_number: job.batchNumber,
     baseline_candidate_count: job.baselineCandidateCount,
     target_pass_count: job.targetPassCount,
+    elapsed_before_batch_ms: timing.elapsedBeforeBatchMs,
+    estimated_batch_total_ms: timing.estimatedBatchTotalMs,
+    worker_count: workers.length,
     project_id: projectId,
     project_path: projectDir,
     report_url: reportUrl,
-    command: `codex exec --json --ephemeral --sandbox ${CODEX_SANDBOX} -c sandbox_workspace_write.network_access=true --output-schema result-schema.json -`
+    command: `${workers.length} × codex exec --json --ephemeral --sandbox ${CODEX_SANDBOX} --output-schema worker-result-schema.json -`
   });
-
-  const child = spawn(CODEX_BIN, args, {
-    cwd: WORKSPACE,
-    env: Object.assign(browserEnv, {
-      NO_COLOR: '1',
-      BH_RUNTIME_DIR: browserRuntime.runtimeDir,
-      BH_RUNTIME_DIR_SHARED: browserRuntime.runtimeShared
-    }),
-    windowsHide: true,
-    shell: CODEX_NEEDS_SHELL
-  });
-  job.child = child;
   job.status = 'running';
-  child.stdout.on('data', chunk => parseJsonLines(job, chunk, 'stdoutBuffer'));
-  child.stderr.on('data', chunk => parseJsonLines(job, chunk, 'stderrBuffer'));
-  child.on('error', error => {
-    pollResearchArtifacts(job);
-    stopResearchArtifactPolling(job);
-    job.status = 'failed';
-    job.error = error.message;
-    job.finishedAt = new Date().toISOString();
-    updateProjectExecution(job, 'failed', error.message);
-    emit(job, { type: 'server.failed', source: 'server', message: error.message });
-    cleanupBrowserResources(job);
-    cleanupExecutionRoot(job);
-    finishStreams(job);
-  });
-  child.on('close', code => {
-    pollResearchArtifacts(job);
-    stopResearchArtifactPolling(job);
-    cleanupBrowserResources(job);
-    if (job.status === 'cancelled' || job.status === 'failed') {
-      cleanupExecutionRoot(job);
-      return;
-    }
-    job.exitCode = code;
-    job.finishedAt = new Date().toISOString();
-    if (job.stdoutBuffer.trim()) parseJsonLines(job, '\n', 'stdoutBuffer');
-    if (job.stderrBuffer.trim()) parseJsonLines(job, '\n', 'stderrBuffer');
-    try {
-      const raw = fs.readFileSync(outputPath, 'utf8').trim();
-      job.result = JSON.parse(raw);
-      job.result.report_path = job.reportUrl;
-      job.projectResult = mergeProjectResult(job.projectDir, job.result, job.reportUrl);
-      observePipelineArtifacts(job);
-      const pipeline = inspectPipelineArtifacts(job);
-      emit(job, { type: 'server.pipeline', source: 'server', pipeline });
-      emit(job, {
-        type: 'server.result',
-        source: 'server',
-        result: job.result,
-        project_id: job.projectId,
-        project_path: job.projectDir,
-        report_url: job.reportUrl
-      });
-      if (job.result.status === 'failed') {
-        job.status = 'failed';
-        job.error = job.result.summary || 'Codex가 검증을 완료하지 못했습니다.';
-        updateProjectExecution(job, 'failed', job.error);
-        emit(job, { type: 'server.failed', source: 'server', exit_code: code, message: job.error });
-      } else {
-        job.status = code === 0 ? 'completed' : 'partial';
-        updateProjectExecution(job, job.status);
-        const latestProject = readJsonFile(path.join(job.projectDir, 'project.json'), {});
-        emit(job, {
-          type: 'server.completed',
-          source: 'server',
-          exit_code: code,
-          status: job.status,
-          project_id: job.projectId,
-          project_path: job.projectDir,
-          report_url: job.reportUrl,
-          pass_count: latestProject.pass_count || 0,
-          target_pass_count: latestProject.target_pass_count || 5,
-          candidate_count: latestProject.candidate_count || 0
-        });
-      }
-    } catch (error) {
-      job.status = 'failed';
-      job.error = code === 0 ? `최종 구조화 결과를 읽지 못했습니다: ${error.message}` : `Codex CLI가 종료 코드 ${code}로 끝났습니다.`;
-      updateProjectExecution(job, 'failed', job.error);
-      emit(job, { type: 'server.failed', source: 'server', exit_code: code, message: job.error });
-    }
-    cleanupExecutionRoot(job);
-    setTimeout(() => finishStreams(job), 100);
-  });
-  child.stdin.end(prompt, 'utf8');
+  for (const worker of workers) {
+    const args = [
+      'exec', '--json', '--ephemeral', '--color', 'never',
+      '--sandbox', CODEX_SANDBOX,
+      '-c', 'sandbox_workspace_write.network_access=true',
+      '--skip-git-repo-check',
+      '-C', worker.workerRoot,
+      '--output-schema', WORKER_SCHEMA_PATH,
+      '--output-last-message', worker.outputPath,
+      '-'
+    ];
+    const prompt = buildPrompt(query, criteria, worker.workerRoot, Object.assign({}, options, {
+      excludeChannels,
+      currentPassCount,
+      targetPassCount,
+      workerId: worker.number,
+      candidateLimit: worker.candidateLimit,
+      searchLane: worker.searchLane
+    }));
+    const child = spawn(CODEX_BIN, args, {
+      cwd: worker.workerRoot,
+      env: Object.assign({}, worker.browserEnv, {
+        NO_COLOR: '1',
+        BH_RUNTIME_DIR: worker.browserRuntime.runtimeDir,
+        BH_RUNTIME_DIR_SHARED: worker.browserRuntime.runtimeShared
+      }),
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      shell: CODEX_NEEDS_SHELL
+    });
+    worker.child = child;
+    child.stdout.on('data', chunk => parseJsonLines(job, chunk, 'stdoutBuffer', worker));
+    child.stderr.on('data', chunk => parseJsonLines(job, chunk, 'stderrBuffer', worker));
+    child.on('error', error => {
+      worker.error = error.message;
+      emit(job, { type: 'server.worker_failed', source: 'server', worker_id: worker.id, message: error.message });
+    });
+    child.on('close', code => handleWorkerClose(job, worker, code));
+    child.stdin.end(prompt, 'utf8');
+  }
   return job;
 }
 
@@ -1423,12 +1828,33 @@ function cancelJob(job) {
   stopResearchArtifactPolling(job);
   job.status = 'cancelled';
   job.finishedAt = new Date().toISOString();
-  if (job.child && !job.child.killed) job.child.kill();
   updateProjectExecution(job, 'cancelled', '사용자가 조사를 중지했습니다.');
-  emit(job, { type: 'server.cancelled', source: 'server', message: '사용자가 조사를 중지했습니다.' });
-  cleanupBrowserResources(job);
-  cleanupExecutionRoot(job);
-  setTimeout(() => finishStreams(job), 100);
+  const manifest = job.projectDir ? readJsonFile(path.join(job.projectDir, 'project.json'), {}) : {};
+  const timing = projectTiming(manifest, new Date(job.finishedAt).getTime(), job.id);
+  emit(job, {
+    type: 'server.cancelled',
+    source: 'server',
+    message: '사용자가 조사를 중지했습니다.',
+    finished_at: job.finishedAt,
+    project_elapsed_ms: timing.projectElapsedMs
+  });
+  if (Array.isArray(job.workers) && job.workers.length) {
+    for (const worker of job.workers) terminateChildTree(worker.child);
+    job.cancelCleanupTimer = setTimeout(() => {
+      for (const worker of job.workers) {
+        if (!worker.settled) terminateChildTree(worker.child, 'SIGKILL');
+      }
+      cleanupBrowserResources(job);
+      cleanupExecutionRoot(job);
+      finishStreams(job);
+    }, 2000);
+    if (typeof job.cancelCleanupTimer.unref === 'function') job.cancelCleanupTimer.unref();
+  } else {
+    if (job.child && !job.child.killed) job.child.kill();
+    cleanupBrowserResources(job);
+    cleanupExecutionRoot(job);
+    setTimeout(() => finishStreams(job), 100);
+  }
   return true;
 }
 
@@ -1478,6 +1904,7 @@ const server = http.createServer(async (req, res) => {
       requested_workspace: REQUESTED_WORKSPACE,
       sandbox: CODEX_SANDBOX,
       network_access: CODEX_SANDBOX === 'workspace-write',
+      research_worker_limit: MAX_RESEARCH_WORKERS,
       active_run_id: ([...runs.values()].find(job => ['starting', 'running'].includes(job.status)) || {}).id || null
     });
   }
@@ -1525,6 +1952,7 @@ const server = http.createServer(async (req, res) => {
       }
       const batchNumber = Math.max(1, Math.min(20, Number(body.batch_number || (isExpansion ? 2 : 1))));
       const job = startCodexRun(query, criteria, { isExpansion, batchNumber, excludeChannels, projectId, additionalPassCount: rawAdditionalPassCount });
+      const runTiming = publicRun(job);
       return json(res, 202, {
         runId: job.id,
         eventsUrl: `/api/runs/${job.id}/events`,
@@ -1535,7 +1963,11 @@ const server = http.createServer(async (req, res) => {
         reportUrl: job.reportUrl,
         startedAt: job.startedAt,
         targetPassCount: job.targetPassCount,
-        baselineCandidateCount: job.baselineCandidateCount
+        baselineCandidateCount: job.baselineCandidateCount,
+        elapsedBeforeBatchMs: runTiming.elapsedBeforeBatchMs,
+        projectElapsedMs: runTiming.projectElapsedMs,
+        estimatedBatchTotalMs: runTiming.estimatedBatchTotalMs,
+        workerCount: runTiming.workerCount
       });
     } catch (error) {
       return json(res, error.statusCode || 400, { error: error.message, activeRunId: error.activeRunId || null });
@@ -1624,8 +2056,12 @@ module.exports = {
   scoredCandidateToUi,
   scoredPayloadToUiResult,
   mergeCandidates,
+  upsertCandidates,
   mergeProjectUiResults,
   projectPayload,
+  executionDurationMs,
+  projectTiming,
+  projectWithTiming,
   buildPrompt,
   updateProjectExecution,
   updateProjectLiveCounts

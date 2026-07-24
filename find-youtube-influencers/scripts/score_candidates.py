@@ -427,7 +427,24 @@ def evaluate_candidate(
     if tolerance < 0:
         raise InputError("near_match_tolerance cannot be negative")
 
-    if issues:
+    decisive_failure = (
+        len(failures) > 1
+        or any(
+            not failure["near_eligible"]
+            or failure["gap_ratio"] is None
+            or Decimal(str(failure["gap_ratio"])) > tolerance
+            for failure in failures
+        )
+    )
+
+    # Missing expensive evidence cannot rescue a candidate that already has a
+    # decisive, verified mandatory-gate failure. This lets workers stop before
+    # advertising-page inspection without mislabelling the candidate as merely
+    # UNVERIFIED. A potentially PASS/NEAR candidate still requires complete
+    # evidence before it can receive either status.
+    if decisive_failure:
+        status = "FAIL"
+    elif issues:
         status = "UNVERIFIED"
     elif not failures:
         status = "PASS"

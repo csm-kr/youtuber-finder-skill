@@ -4,9 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { buildPrompt, mergeProjectUiResults, publicRun, scoredCandidateToUi, updateProjectExecution, updateProjectLiveCounts } = require('./server');
-const { DEFAULT_ESTIMATED_TOTAL_MS, estimateProgress, reviseEstimatedTotal } = require('./progress-estimate');
+const {
+  buildPrompt,
+  mergeProjectUiResults,
+  projectTiming,
+  publicRun,
+  scoredCandidateToUi,
+  updateProjectExecution,
+  updateProjectLiveCounts,
+  upsertCandidates
+} = require('./server');
+const { estimateProgress } = require('./progress-estimate');
 
 test('initial research action does not reference expansion-only state', () => {
   const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
@@ -33,7 +43,9 @@ test('research prompt points Codex at this local skill copy', () => {
   assert.match(prompt, new RegExp(expectedSkillPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(prompt, /\$find-youtube-influencers/);
   assert.match(prompt, /advertising_evidence/);
-  assert.match(prompt, /one item per unique evidence video/);
+  assert.match(prompt, /isolated verification worker/);
+  assert.match(prompt, /Do not read or write the persistent project folder/);
+  assert.match(prompt, /cheap mandatory gates/);
 });
 
 test('scored candidates preserve unique verified YouTube advertising evidence', () => {
@@ -156,6 +168,7 @@ test('public run exposes the cumulative PASS target', () => {
   assert.equal(payload.startedAt, '2026-07-20T00:00:00.000Z');
   assert.equal(payload.batchNumber, 3);
   assert.equal(payload.baselineCandidateCount, 10);
+  assert.equal(payload.workerCount, 0);
 });
 
 test('running progress updates elapsed time using the current stable total estimate', () => {
@@ -171,6 +184,7 @@ test('running progress updates elapsed time using the current stable total estim
     candidateCount: 2,
     runStatus: 'running',
     startedAt: '2026-07-20T00:00:00.000Z',
+    elapsedBeforeBatchMs: 40 * 60 * 1000,
     estimatedTotalMs: 18 * 60 * 1000
   };
   const early = estimateProgress(Object.assign({}, options, {
@@ -185,56 +199,26 @@ test('running progress updates elapsed time using the current stable total estim
   assert.equal(early.estimatedTotalMs, 18 * 60 * 1000);
   assert.equal(later.estimatedTotalMs, early.estimatedTotalMs);
   assert.equal(early.elapsedLabel, '2분 0초');
+  assert.equal(early.totalElapsedLabel, '42분 0초');
   assert.equal(early.remainingLabel, '약 16분');
   assert.equal(early.estimatedTotalLabel, '약 18분');
-  assert.equal(early.timeLabel, '경과시간 2분 0초 · 남은시간 약 16분 · 전체 예상시간 약 18분');
-  assert.equal(later.timeLabel, '경과시간 10분 0초 · 남은시간 약 8분 · 전체 예상시간 약 18분');
+  assert.equal(early.timeLabel, '전체 조사 경과 42분 0초 · 이번 묶음 경과 2분 0초 · 이번 묶음 남은 예상 약 16분');
+  assert.equal(later.timeLabel, '전체 조사 경과 50분 0초 · 이번 묶음 경과 10분 0초 · 이번 묶음 남은 예상 약 8분');
 });
 
-test('progress UI renders elapsed, remaining, and total estimate as separate metrics', () => {
+test('progress UI renders cumulative actual time and stable current-batch timing', () => {
   const uiPath = path.join(__dirname, 'Influencer Finder.dc.html');
   const uiSource = fs.readFileSync(uiPath, 'utf8');
 
   assert.match(uiSource, /aria-label="조사 시간 정보"/);
-  assert.match(uiSource, /label:'경과시간'/);
-  assert.match(uiSource, /label:'남은시간'/);
-  assert.match(uiSource, /label:'전체 예상시간'/);
+  assert.match(uiSource, /label:'전체 조사 경과'/);
+  assert.match(uiSource, /label:'이번 묶음 경과'/);
+  assert.match(uiSource, /label:'이번 묶음 남은 예상'/);
+  assert.match(uiSource, /예상 초과 · 진행 중/);
+  assert.doesNotMatch(uiSource, /YouTubeInfluencerProgress\.reviseEstimatedTotal\(/);
 });
 
-test('total estimate is reviewed at most once a minute and moves by at most two minutes', () => {
-  const startedAt = Date.parse('2026-07-20T00:00:00.000Z');
-  const first = reviseEstimatedTotal({
-    currentEstimatedTotalMs: DEFAULT_ESTIMATED_TOTAL_MS,
-    lastReviewedAt: startedAt,
-    elapsedMs: 60 * 1000,
-    progress: 60,
-    runStatus: 'running',
-    now: startedAt + 60 * 1000
-  });
-  const tooSoon = reviseEstimatedTotal({
-    currentEstimatedTotalMs: first.estimatedTotalMs,
-    lastReviewedAt: first.reviewedAt,
-    elapsedMs: 90 * 1000,
-    progress: 80,
-    runStatus: 'running',
-    now: startedAt + 90 * 1000
-  });
-  const second = reviseEstimatedTotal({
-    currentEstimatedTotalMs: tooSoon.estimatedTotalMs,
-    lastReviewedAt: tooSoon.reviewedAt,
-    elapsedMs: 120 * 1000,
-    progress: 80,
-    runStatus: 'running',
-    now: startedAt + 120 * 1000
-  });
-
-  assert.equal(first.estimatedTotalMs, 18 * 60 * 1000);
-  assert.equal(tooSoon.estimatedTotalMs, first.estimatedTotalMs);
-  assert.equal(tooSoon.reviewedAt, first.reviewedAt);
-  assert.equal(second.estimatedTotalMs, 16 * 60 * 1000);
-});
-
-test('running progress never shows a total estimate earlier than the elapsed time', () => {
+test('running progress keeps the batch estimate fixed and clearly reports an overrun', () => {
   const result = estimateProgress({
     steps: [{ key: 'reportQa', name: '보고서 브라우저 검수' }],
     statuses: { reportQa: 'active' },
@@ -245,9 +229,10 @@ test('running progress never shows a total estimate earlier than the elapsed tim
   });
 
   assert.equal(result.elapsedLabel, '26분 53초');
-  assert.equal(result.remainingLabel, '약 1분');
-  assert.equal(result.estimatedTotalLabel, '약 28분');
-  assert.ok(result.estimatedTotalMs > result.elapsedMs);
+  assert.equal(result.remainingLabel, '예상 초과 · 진행 중');
+  assert.equal(result.estimatedTotalLabel, '약 20분');
+  assert.equal(result.estimatedTotalMs, 20 * 60 * 1000);
+  assert.ok(result.estimatedTotalMs < result.elapsedMs);
 });
 
 test('completed progress reports exact elapsed duration', () => {
@@ -263,9 +248,70 @@ test('completed progress reports exact elapsed duration', () => {
   assert.equal(result.progress, 100);
   assert.equal(result.remainingMs, 0);
   assert.equal(result.elapsedLabel, '23분 0초');
+  assert.equal(result.totalElapsedLabel, '23분 0초');
   assert.equal(result.remainingLabel, '0초');
   assert.equal(result.estimatedTotalLabel, '23분 0초');
-  assert.equal(result.timeLabel, '경과시간 23분 0초 · 남은시간 0초 · 전체 예상시간 23분 0초');
+  assert.equal(result.timeLabel, '전체 조사 경과 23분 0초 · 이번 묶음 경과 23분 0초 · 이번 묶음 남은 예상 0초');
+});
+
+test('project timing sums only active execution intervals and uses the recent median estimate', () => {
+  const manifest = {
+    executions: [
+      { run_id: 'one', status: 'completed', started_at: '2026-07-20T00:00:00.000Z', finished_at: '2026-07-20T00:10:00.000Z' },
+      { run_id: 'two', status: 'completed', started_at: '2026-07-20T01:00:00.000Z', finished_at: '2026-07-20T01:30:00.000Z' },
+      { run_id: 'three', status: 'running', started_at: '2026-07-20T02:00:00.000Z' }
+    ]
+  };
+  const timing = projectTiming(manifest, Date.parse('2026-07-20T02:05:00.000Z'), 'three');
+
+  assert.equal(timing.elapsedBeforeBatchMs, 40 * 60 * 1000);
+  assert.equal(timing.activeElapsedMs, 5 * 60 * 1000);
+  assert.equal(timing.projectElapsedMs, 45 * 60 * 1000);
+  assert.equal(timing.estimatedBatchTotalMs, 20 * 60 * 1000);
+});
+
+test('worker shard upserts improve an existing candidate without duplicating it', () => {
+  const merged = upsertCandidates(
+    [{ channel_name: '채널 A', channel_url: 'https://www.youtube.com/@a', sponsored_content_verified: null }],
+    [{ channel_name: '채널 A', channel_url: 'https://www.youtube.com/@a/', sponsored_content_verified: true }]
+  );
+
+  assert.equal(merged.candidates.length, 1);
+  assert.equal(merged.addedCount, 0);
+  assert.equal(merged.updatedCount, 1);
+  assert.equal(merged.candidates[0].sponsored_content_verified, true);
+});
+
+test('a decisive cheap-gate failure stays FAIL when expensive evidence was intentionally skipped', () => {
+  const payload = {
+    criteria: {
+      subscriber_max: 100,
+      recent_video_count: 3,
+      recent_content_type: 'longform',
+      sponsored_content_required: true,
+      require_complete_evidence: true
+    },
+    candidates: [{
+      channel_name: '선탈락 채널',
+      subscriber_count: 1000,
+      recent_videos: [],
+      sponsored_content_verified: null,
+      advertising_experience_status: 'UNVERIFIED',
+      sponsorship_evidence: '미검증: 필수 수치 조건 선탈락으로 광고 검증 생략'
+    }]
+  };
+  const scored = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+    path.resolve(__dirname, '..', '..', 'scripts', 'score_candidates.py')
+  ], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8'
+  });
+
+  assert.equal(scored.status, 0, scored.stderr);
+  const result = JSON.parse(scored.stdout);
+  assert.equal(result.candidates[0].status, 'FAIL');
+  assert.ok(result.candidates[0].verification_issues.length > 0);
+  assert.equal(result.candidates[0].failure_reasons[0].gate, 'subscriber_count');
 });
 
 test('project updates preserve the active run cumulative PASS target', () => {

@@ -9,7 +9,7 @@
 이 스킬에는 두 가지 실행 표면이 있다.
 
 1. 채팅에서 직접 실행할 때는 Codex가 스킬 지침을 읽고 공식 인앱 Browser로 공개 웹과 YouTube를 검증한다.
-2. 번들 로컬 UI에서 실행할 때는 로컬 Node.js 서버가 Codex CLI와 실행별 전용 Browser Harness·Headless Chrome을 오케스트레이션한다.
+2. 번들 로컬 UI에서 실행할 때는 로컬 Node.js 서버가 최대 2개의 Codex 검증 워커와 워커별 전용 Browser Harness·Headless Chrome을 오케스트레이션한다.
 
 로컬 UI 경로에서 Node 서버는 직접 YouTube를 스크래핑하거나 후보를 판정하지 않는다. Node 서버의 역할은 요청 접수, 프로세스 실행, 실행 격리, 이벤트 중계, 산출물 감시, 프로젝트 보존이다. 실제 조사 판단은 Codex가 하고, 수치 계산은 Python 스코어러가 결정론적으로 수행한다.
 
@@ -19,20 +19,18 @@ flowchart LR
     UI -->|REST 요청| Node[로컬 Node.js 서버<br/>127.0.0.1:43119]
     Node -->|SSE 이벤트| UI
 
-    Node -->|자식 프로세스| Codex[Codex CLI<br/>codex exec --json]
-    Node -->|실행별 시작·정리| Chrome[전용 Headless Chrome]
-    Node -->|연결 준비·검사| Harness[Browser Harness 데몬]
+    Node -->|최대 2개 자식 프로세스| Codex[격리 Codex 검증 워커]
+    Node -->|워커별 시작·정리| Chrome[전용 Headless Chrome × 2]
+    Node -->|워커별 연결 준비·검사| Harness[Browser Harness 데몬 × 2]
 
     Codex -->|Browser Harness 명령| Harness
     Harness -->|CDP| Chrome
     Chrome --> Web[공개 웹·YouTube]
 
-    Codex --> Scorer[score_candidates.py]
-    Codex --> Renderer[render_report.py]
-    Codex --> Files[(projects/project-id)]
-    Scorer --> Files
-    Renderer --> Files
-    Node -->|750ms 주기 감시| Files
+    Codex -->|worker-local shard| Node
+    Node --> Scorer[score_candidates.py]
+    Node --> Renderer[render_report.py]
+    Node --> Files[(projects/project-id)]
 ```
 
 ## 컴포넌트와 책임
@@ -42,10 +40,10 @@ flowchart LR
 | 스킬 지침 | `.agents/skills/find-youtube-influencers/SKILL.md` | 조건 해석, 후보 발견, YouTube 직접 검증, 광고 경험 검증, 판정·보고 원칙 정의 |
 | 로컬 프런트엔드 | `assets/ui/Influencer Finder.dc.html` | 조건 입력·승인, 실행 로그·단계·중간 결과 표시, 프로젝트 탐색, 추가 조사·취소 요청 |
 | UI 런타임 | `assets/ui/support.js` | `.dc.html` 템플릿을 React 컴포넌트로 부팅하는 생성 코드 |
-| 로컬 백엔드 | `assets/ui/server.js` | 정적 파일·REST·SSE 제공, Codex CLI 실행, 프로젝트·실행 상태 관리, 산출물 감시 |
+| 로컬 백엔드 | `assets/ui/server.js` | 정적 파일·REST·SSE 제공, 최대 2개 검증 워커 실행, shard 단일 병합, 점수·보고서 직렬 실행, 프로젝트·실행 상태 관리 |
 | 브라우저 관리자 | `assets/ui/background-browser.js` | 실행별 Headless Chrome 탐색, 시작, CDP 포트 확인, 종료 |
 | 브라우저 자동화 | 설치된 `browser-harness` CLI·스킬 | 전용 Chrome을 제어해 실제 채널·영상 페이지와 보고서 화면 검증 |
-| 조사 에이전트 | Codex CLI 자식 프로세스 | 스킬을 읽고 공개 검색·YouTube 검증·파일 갱신·스크립트 실행·최종 JSON 생성 |
+| 조사 에이전트 | Codex CLI 자식 프로세스 최대 2개 | 서로 다른 검색 축에서 공개 검색·YouTube 검증을 수행하고 자기 임시 후보 shard만 갱신 |
 | 판정 엔진 | `scripts/score_candidates.py` | 댓글·조회수·활동성 집계, 필수 게이트 판정, PASS·NEAR MATCH·FAIL·UNVERIFIED 분류 |
 | 보고서 엔진 | `scripts/render_report.py` | 계산 JSON을 외부 자산 없는 자체 포함형 HTML 보고서로 변환 |
 | 영속 저장소 | `projects/<project-id>/` | 프로젝트 메타데이터, 누적 후보 원장, 점수 결과, HTML, 최종 UI 결과 보존 |
@@ -68,11 +66,12 @@ flowchart LR
 ### 백엔드가 하는 일
 
 - 정적 UI와 `support.js`를 제공한다.
-- 자연어 조건 해석, 예시 생성, 실제 조사 실행을 각각 Codex CLI 자식 프로세스로 시작한다.
+- 자연어 조건 해석과 예시 생성은 각 1개 Codex CLI 자식 프로세스, 실제 조사는 최대 2개 격리 검증 워커로 시작한다.
 - Codex의 JSONL 표준 출력을 읽어 브라우저에 SSE로 중계한다.
 - 실행 이벤트를 최대 1,000개까지 메모리에 보관해 재연결 시 재전송한다.
-- 조사 실행마다 별도 Headless Chrome 프로필과 Browser Harness 런타임을 만든다.
-- `candidates.json`, `scored-candidates.json`, `influencer-report.html`의 존재·유효성·수정 순서를 감시한다.
+- 조사 워커마다 별도 Headless Chrome 프로필과 Browser Harness 홈·런타임·임시 폴더를 만든다.
+- 각 워커의 임시 `candidates.json` shard를 감시해 URL·채널명 중복을 제거하고 프로젝트 원장에 단일 순서로 반영한다.
+- 프로젝트 `candidates.json` 변경 뒤 Python 스코어러를 실행하며, 두 워커가 끝난 뒤 HTML 보고서를 한 번 생성·검수한다.
 - `scored-candidates.json`이 바뀌면 중간 결과로 변환해 즉시 `server.partial_result`를 전송한다.
 - 프로젝트 목록, 저장 결과, 보고서, 운영체제 폴더 열기 기능을 제공한다.
 - 완료·실패·취소·서버 종료 시 자식 프로세스와 전용 브라우저 자원을 정리한다.
@@ -103,7 +102,7 @@ flowchart LR
 | `GET /api/runs/:id` | 현재 실행 상태 조회 | 상태, 결과, 오류, 프로젝트 정보 |
 | `DELETE /api/runs/:id` | 실행 취소 | 보존된 부분 결과와 취소 상태 |
 
-요청 본문은 32KiB로 제한한다. 조사 문장은 2~8,000자이며, 동시에 활성화할 수 있는 Codex 작업은 하나다. 이 직렬화는 YouTube 자동화와 봇 탐지 위험을 줄이기 위한 실행 정책이다.
+요청 본문은 32KiB로 제한한다. 조사 문장은 2~8,000자이며, 동시에 활성화할 수 있는 조사 프로젝트는 하나다. 그 프로젝트 안에서만 검증 워커를 최대 2개로 제한해 병렬 실행한다.
 
 ## 세 종류의 Codex 실행
 
@@ -113,7 +112,7 @@ Node 서버는 모든 작업을 같은 권한으로 실행하지 않는다.
 |---|---|---|---|---|
 | 요청 예시 생성 | `/api/examples` | `read-only` | 사용하지 않도록 프롬프트로 제한 | `example-schema.json` |
 | 조건 구조화 | `/api/criteria` | `read-only` | 사용하지 않도록 프롬프트로 제한 | `criteria-schema.json` |
-| 실제 조사 | `/api/runs` | 기본 `workspace-write` | 명시적으로 허용 | `result-schema.json` |
+| 실제 조사 워커 | `/api/runs` | 워커 폴더 기준 `workspace-write` | 명시적으로 허용 | `worker-result-schema.json` |
 
 세 실행 모두 `codex exec --json --ephemeral`을 사용하고 마지막 구조화 응답을 별도 JSON 파일로 받는다. 조건 구조화와 예시 생성은 조사와 분리되어 있으며, 사용자가 조건을 승인한 뒤에만 네트워크가 필요한 실제 조사가 시작된다.
 
@@ -124,39 +123,42 @@ sequenceDiagram
     autonumber
     participant UI as 로컬 UI
     participant Node as Node 서버
-    participant Chrome as Headless Chrome
-    participant BH as Browser Harness
-    participant Codex as Codex CLI
+    participant Chrome as Headless Chrome × 2
+    participant BH as Browser Harness × 2
+    participant Codex as Codex 워커 × 2
+    participant Scorer as score_candidates.py
     participant Project as 프로젝트 폴더
 
     UI->>Node: POST /api/runs
     Node->>Project: project.json 생성 또는 기존 프로젝트 로드
-    Node->>Chrome: 격리 프로필로 Headless Chrome 시작
+    Node->>Chrome: 워커별 격리 프로필로 Headless Chrome 시작
     Chrome-->>Node: 임의 CDP 포트
     Node->>BH: 실행별 환경으로 데몬 초기화·연결 검사
-    Node->>Codex: 스킬·조건·프로젝트 경로가 담긴 프롬프트 전달
+    Node->>Codex: 서로 다른 검색 축·조건·격리 worker 폴더 전달
     Node-->>UI: SSE server.started
 
     loop Codex JSONL과 산출물 변화
         Codex-->>Node: stdout JSONL 이벤트
         Node-->>UI: 원본 이벤트와 server.stage
-        Codex->>Project: candidates/scored/report 갱신
-        Node->>Project: 750ms 주기 유효성·변경 검사
+        Codex-->>Node: worker-local candidates.json shard 갱신
+        Node->>Project: shard 중복 제거 후 candidates.json 단일 갱신
+        Node->>Scorer: 누적 후보 계산
+        Scorer->>Project: scored-candidates.json 완전 교체
         Node-->>UI: server.partial_result
     end
 
-    Codex-->>Node: result-schema에 맞는 최종 JSON
-    Node->>Project: final-result.json 병합, project.json 상태 갱신
+    Codex-->>Node: worker-result-schema에 맞는 완료 상태
+    Node->>Project: HTML 1회 생성·검수, final-result.json 병합, project.json 상태 갱신
     Node->>BH: 실행별 런타임 정리 요청
     Node->>Chrome: 전용 프로세스 종료
     Node-->>UI: server.result, server.completed
 ```
 
-Node는 Codex JSONL 이벤트의 명령 종류와 실제 산출물을 함께 본다. 예를 들어 스코어러 명령이 시작됐다는 로그만으로 `scoring` 완료라고 보지 않고, 유효한 `scored-candidates.json`이 현재 실행에서 생성됐는지도 확인한다.
+Node는 Codex JSONL 이벤트와 이번 실행에서 실제로 변경된 산출물을 함께 본다. 추가 조사 전에 이미 있던 파일은 새 단계 완료로 취급하지 않으며, 워커 shard를 병합한 뒤 서버가 스코어러·렌더러를 성공적으로 실행하고 해당 파일이 변경돼야 단계를 완료한다.
 
 ## 실행별 브라우저 격리
 
-실제 조사를 시작할 때마다 `assets/ui/runs/research-.../.browser-harness/` 아래에 다음 실행 전용 자원을 만든다.
+실제 조사를 시작할 때마다 `assets/ui/runs/research-.../workers/worker-N/.browser-harness/` 아래에 다음 워커 전용 자원을 최대 2세트 만든다.
 
 ```text
 .browser-harness/
@@ -196,25 +198,26 @@ projects/<project-id>/
 | 파일 | 작성 주체 | 역할 |
 |---|---|---|
 | `project.json` | Node 서버 | 요청·확정 조건, PASS 목표, 실행 이력, 현재 상태, 후보·PASS 수를 보존하는 프로젝트 매니페스트 |
-| `candidates.json` | Codex | 실제 YouTube 검증에서 수집한 누적 원시 후보 원장 |
+| `candidates.json` | Node 서버 | 두 Codex 워커의 임시 shard를 URL·채널명으로 중복 제거한 누적 원시 후보 원장 |
 | `scored-candidates.json` | `score_candidates.py` | 원시 후보 전체에 계산값과 필수 게이트 판정을 추가한 기준 결과 |
 | `influencer-report.html` | `render_report.py` | 계산 결과와 정성 근거를 사람이 읽는 단일 HTML로 변환한 보고서 |
-| `final-result.json` | Codex 결과를 Node가 병합 | UI 표시용 축약 결과와 조사 묶음별 최종 요약 |
+| `final-result.json` | Node 서버 | 점수 결과를 UI 표시용으로 변환한 누적 결과와 조사 묶음별 최종 요약 |
 
 핵심 데이터 흐름은 다음과 같다.
 
 ```text
 YouTube 공개 근거
-  → candidates.json
+  → worker-1/candidates.json + worker-2/candidates.json
+  → Node 단일 병합 → projects/.../candidates.json
   → score_candidates.py
   → scored-candidates.json
   → render_report.py
   → influencer-report.html
 ```
 
-후보 한 명의 직접 검증이 끝날 때마다 `candidates.json` 전체를 유효한 JSON 문서로 교체하고 누적 전체를 다시 계산한다. Node 서버는 `scored-candidates.json`의 내용 해시가 바뀌면 최신 중간 결과를 SSE로 보낸다. 이 방식 덕분에 조사 묶음이 끝나기 전에도 UI에 새 PASS가 나타난다.
+후보 한 명의 직접 검증이 끝날 때마다 해당 워커가 자기 shard 전체를 유효한 JSON 문서로 교체한다. Node 서버는 변경된 shard를 프로젝트 원장에 upsert하고 누적 전체를 다시 계산한다. `scored-candidates.json`의 내용 해시가 바뀌면 최신 중간 결과를 SSE로 보내므로 조사 묶음이 끝나기 전에도 UI에 새 PASS가 나타난다.
 
-`final-result.json`은 Codex의 배치별 구조화 응답을 UI에 맞게 누적한 파일이고, 수치 판정의 기준 원장은 `scored-candidates.json`이다. 저장된 프로젝트를 다시 열 때 Node는 점수 파일의 후보가 최종 결과보다 더 많으면 점수 파일에서 만든 최신 UI 결과를 우선한다.
+`final-result.json`은 서버가 이번 묶음의 점수 결과를 UI 형식으로 바꿔 누적한 파일이고, 수치 판정의 기준 원장은 `scored-candidates.json`이다. 저장된 프로젝트를 다시 열 때 Node는 점수 파일의 후보가 최종 결과보다 더 많으면 점수 파일에서 만든 최신 UI 결과를 우선한다.
 
 ## Python 판정·보고서 계층
 
@@ -251,6 +254,7 @@ UI는 `fetch`로 REST 요청을 보내고 `EventSource`로 실행 이벤트를 �
 - 후보 누적 목록과 PASS 수
 - 파이프라인 단계와 최근 CLI 이벤트
 - 자동 추가 조사 횟수와 무진행 연속 횟수
+- 이전 묶음의 누적 실제 실행시간, 현재 묶음 시작 시각, 고정된 현재 묶음 예상시간
 
 PASS 목표 미달 시 다음 조사 묶음을 시작하는 정책은 Node가 아니라 UI의 `continueUntilPassTarget()`에 있다. UI는 최대 20개 묶음 또는 신규 후보가 두 번 연속 나오지 않을 때 자동 반복을 멈춘다. Node는 UI가 요청한 각 묶음을 하나씩 실행하고 기존 프로젝트 후보를 제외 목록으로 만든다.
 
@@ -270,13 +274,15 @@ PASS 목표 미달 시 다음 조사 묶음을 시작하는 정책은 Node가 �
 
 서버 재시작 후 이전 SSE 스트림은 복구되지 않지만 프로젝트 목록과 완료·부분 산출물은 다시 읽을 수 있다. 즉, 실행 제어 상태는 일시적이고 조사 결과는 파일 기반으로 영속적이다.
 
+실행시간은 `project.json.executions`의 각 `started_at`부터 `finished_at`까지를 합산한다. 묶음 사이에 사용자가 멈춰 있던 시간은 포함하지 않는다. 실행 중인 묶음은 저장된 이전 묶음 합계에 현재 실행 경과만 더한다. 이번 묶음 예상은 최근 완료 묶음 최대 3개의 중앙값이며, 시작 후에는 매초 뒤로 밀지 않는다. 실제 경과가 예상을 넘으면 UI는 `예상 초과 · 진행 중`으로 표시한다.
+
 ## 안전 경계
 
 - 서버는 `127.0.0.1`에만 바인딩한다.
 - 정적 파일 요청은 `assets/ui` 바깥으로 나가지 못하도록 해석된 경로를 검사한다.
 - 프로젝트 ID에서 경로 구분자와 금지 문자를 거부하고 최종 경로가 `projects` 안인지 다시 확인한다.
 - 프로젝트 매니페스트는 임시 파일 작성 후 이름 변경 방식으로 교체한다.
-- 조사 실행은 한 번에 하나만 허용한다.
+- 조사 프로젝트는 한 번에 하나만 허용하고 그 안의 검증 워커는 최대 2개로 고정한다.
 - 조건 해석과 예시 생성은 `read-only`, 실제 조사만 작업공간 쓰기와 네트워크를 허용한다.
 - Headless Chrome은 실행별 프로필과 임의의 로컬 CDP 포트를 사용한다.
 - CAPTCHA, 로그인, 비밀번호, MFA는 우회하지 않고 검증 불가로 처리하도록 스킬 지침에서 제한한다.

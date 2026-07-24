@@ -10,8 +10,9 @@ sequenceDiagram
     actor User as 사용자
     participant UI as 로컬 조사 UI
     participant Server as UI 실행 서버
-    participant Codex as Codex CLI<br/>find-youtube-influencers
-    participant Browser as Browser Harness<br/>전용 Headless Chrome
+    participant Criteria as Codex 조건 해석
+    participant Workers as Codex 검증 워커 × 2
+    participant Browser as 격리 Browser Harness<br/>전용 Headless Chrome × 2
     participant Web as 공개 웹·YouTube
     participant Files as 프로젝트 폴더
     participant Scorer as score_candidates.py
@@ -19,29 +20,34 @@ sequenceDiagram
 
     User->>UI: 상품과 유튜버 조건을 자연어로 입력
     UI->>Server: POST /api/criteria
-    Server->>Codex: 읽기 전용 조건 구조화 실행
-    Codex-->>Server: confirmation_message + criteria
+    Server->>Criteria: 읽기 전용 조건 구조화 실행
+    Criteria-->>Server: confirmation_message + criteria
     Server-->>UI: JSONL/SSE로 조건 확인 결과 전달
     UI-->>User: 적용 조건과 가정 표시
     User->>UI: 조건 승인 후 조사 시작
 
     UI->>Server: POST /api/runs
     Server->>Files: projects/{project-id}/ 생성<br/>project.json 초기화
-    Server->>Browser: 실행 전용 브라우저와 격리된 데몬 시작
-    Server->>Codex: 확정 조건·프로젝트 경로·브라우저 환경 전달
+    Server->>Browser: 워커별 전용 브라우저와 격리된 데몬 시작
+    Server->>Workers: 확정 조건·서로 다른 검색 축·worker 폴더 전달
 
-    Codex->>Browser: 여러 검색 축으로 초기 후보 탐색
+    par 최대 2개 검색 축
+        Workers->>Browser: 상품·사용 상황·리뷰 축 후보 탐색
+    and
+        Workers->>Browser: 인접 카테고리·광고·구매 가이드 축 후보 탐색
+    end
     Browser->>Web: 상품·리뷰·사용 상황·협찬 키워드 검색
     Web-->>Browser: 후보 채널·영상 발견 단서
-    Browser-->>Codex: 중복 제거용 채널 URL과 이름
+    Browser-->>Workers: 후보 채널 URL과 이름
 
-    loop 한 조사 묶음에서 신규 후보 최대 5명
-        Codex->>Browser: 후보 채널과 최신 영상 직접 검증
+    loop 두 워커 합계 신규 후보 최대 5명
+        Workers->>Browser: 후보 채널과 최신 영상 직접 검증
         Browser->>Web: 채널·영상·설명란·자막·광고 표시 열기
         Web-->>Browser: 구독자·게시일·조회수·댓글·광고 근거
-        Browser-->>Codex: 실제 URL과 공개 근거 반환
-        Codex->>Files: candidates.json에 후보 1명 누적 저장
-        Codex->>Scorer: 누적 candidates.json 계산 요청
+        Browser-->>Workers: 실제 URL과 공개 근거 반환
+        Workers-->>Server: worker-local candidates.json shard 교체
+        Server->>Files: URL·이름 중복 제거 후 candidates.json 단일 병합
+        Server->>Scorer: 누적 candidates.json 계산 요청
         Scorer->>Files: scored-candidates.json 완전 교체
         Server->>Files: 새 후보와 점수 파일 감시
         Files-->>Server: 현재 후보·PASS 수
@@ -49,12 +55,11 @@ sequenceDiagram
         UI-->>User: 조사 중에도 새 PASS 즉시 표시
     end
 
-    Codex->>Renderer: 누적 점수 JSON으로 HTML 생성
+    Server->>Renderer: 두 워커 종료 후 누적 점수 JSON으로 HTML 1회 생성
     Renderer->>Files: influencer-report.html 저장
-    Codex->>Browser: 생성된 HTML을 실제 화면으로 검수
-    Browser-->>Codex: 제목·집계·링크·모바일 레이아웃 확인
-    Codex->>Files: final-result.json 저장
-    Codex-->>Server: 구조화된 최종 배치 결과 반환
+    Server->>Browser: 생성된 HTML을 실제 화면으로 검수
+    Browser-->>Server: 제목·본문·링크 렌더링 확인
+    Server->>Files: final-result.json 저장
     Server->>Browser: 전용 브라우저·데몬 정리
     Server-->>UI: server.completed SSE
 
@@ -77,7 +82,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Codex as Codex 조사 실행
+    participant Worker as 격리 Codex 워커
     participant Browser as Browser Harness
     participant YouTube as YouTube 공개 페이지
     participant Candidates as candidates.json
@@ -86,12 +91,20 @@ sequenceDiagram
     participant Server as UI 실행 서버
     participant UI as 결과 화면
 
-    Codex->>Browser: 채널과 요청 유형의 최신 N개 영상 확인
-    Browser->>YouTube: 공개 수치와 광고 경험 4개 공개 단계 검사
-    YouTube-->>Browser: 근거 또는 확인 불가 사유
-    Browser-->>Codex: 후보 원시 레코드
-    Codex->>Candidates: 누적 JSON을 완전한 문서로 교체
-    Codex->>Scorer: 누적 전체 재계산
+    Worker->>Browser: 채널·구독자와 요청 유형의 최신 N개 영상 확인
+    Browser->>YouTube: 채널·최신 영상 공개 수치 검사
+    YouTube-->>Browser: 구독자·조회수·댓글·게시일
+    Browser-->>Worker: 비용이 낮은 필수 게이트 근거
+    Worker->>Worker: 필수 수치 게이트 선검사<br/>명확한 FAIL이면 광고 검증 생략
+    opt 아직 PASS 또는 NEAR 가능
+        Worker->>Browser: 광고 경험 4개 공개 단계 검사
+        Browser->>YouTube: 제목·유료 프로모션·설명란·자막/화면
+        YouTube-->>Browser: 광고 근거 또는 확인 불가 사유
+        Browser-->>Worker: 광고 검증 레코드
+    end
+    Worker-->>Server: worker-local shard 완전 교체
+    Server->>Candidates: 두 shard를 단일 순서로 upsert
+    Server->>Scorer: 누적 전체 재계산
     Scorer->>Scored: PASS·NEAR MATCH·FAIL·UNVERIFIED 저장
     Server->>Scored: 변경 감지 및 유효성 확인
     Server-->>UI: server.partial_result
@@ -162,15 +175,15 @@ sequenceDiagram
     actor User as 사용자
     participant UI as 로컬 조사 UI
     participant Server as UI 실행 서버
-    participant Codex as Codex CLI 자식 프로세스
-    participant Browser as 전용 Browser Harness
+    participant Workers as Codex CLI 자식 프로세스 × 2
+    participant Browser as 전용 Browser Harness × 2
     participant Files as 프로젝트 폴더
 
     User->>UI: 조사 중지 또는 중지 후 다시 조사
     UI->>Server: DELETE /api/runs/{run-id}
     Server->>Files: 현재까지 생성된 후보·점수 결과 반영
-    Server->>Codex: 실행 중인 자식 프로세스 종료
-    Server->>Browser: 전용 데몬·Headless Chrome 정리
+    Server->>Workers: 두 프로세스 트리에 종료 신호
+    Server->>Browser: 두 전용 데몬·Headless Chrome 정리
     Server->>Files: project.json 실행 상태를 cancelled로 기록
     Server-->>UI: server.cancelled SSE
     alt 조사 중지만 선택

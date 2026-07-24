@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["completed", "partial", "failed"]
+    },
+    "summary": { "type": "string" },
+    "checked_at": { "type": "string" },
+    "candidate_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    }
+  },
+  "required": ["status", "summary", "checked_at", "candidate_count"],
+  "additionalProperties": false
+}
