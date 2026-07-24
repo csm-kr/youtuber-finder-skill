@@ -155,7 +155,7 @@ function projectSlug(value) {
     .replace(/-+/g, '-')
     .replace(/^[.\s-]+|[.\s-]+$/g, '')
     .slice(0, 48);
-  return slug || 'youtube-influencers';
+  return slug || 'youtuber-fider';
 }
 
 function createProjectId(query, criteria) {

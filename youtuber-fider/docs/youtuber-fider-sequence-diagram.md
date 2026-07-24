@@ -1,6 +1,6 @@
 # 유튜버 찾기 스킬 진행 순서
 
-이 문서는 `find-youtube-influencers` 스킬이 사용자 요청을 조사 조건으로 바꾸고, 실제 YouTube 공개 정보를 검증해 최종 보고서를 만드는 과정을 설명한다.
+이 문서는 `youtuber-fider` 스킬이 사용자 요청을 조사 조건으로 바꾸고, 실제 YouTube 공개 정보를 검증해 최종 보고서를 만드는 과정을 설명한다.
 
 ## 전체 시퀀스
 
@@ -195,8 +195,8 @@ sequenceDiagram
 
 ## 관련 구현
 
-- [유튜버 찾기 빠른 사용법](./find-youtube-influencers-quick-start.md)
-- [전체 구조와 로컬 Node.js 백엔드 아키텍처](./find-youtube-influencers-architecture.md)
+- [유튜버 찾기 빠른 사용법](./youtuber-fider-quick-start.md)
+- [전체 구조와 로컬 Node.js 백엔드 아키텍처](./youtuber-fider-architecture.md)
 - [스킬 본문](../SKILL.md)
 - [출력·상태 스키마](../references/output-schema.md)
 - [UI 실행 서버](../assets/ui/server.js)

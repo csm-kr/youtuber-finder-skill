@@ -41,7 +41,7 @@ test('research prompt points Codex at this local skill copy', () => {
   const expectedSkillPath = path.resolve(__dirname, '..', '..', 'SKILL.md');
 
   assert.match(prompt, new RegExp(expectedSkillPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.doesNotMatch(prompt, /\$find-youtube-influencers/);
+  assert.doesNotMatch(prompt, /\$youtuber-fider/);
   assert.match(prompt, /advertising_evidence/);
   assert.match(prompt, /isolated verification worker/);
   assert.match(prompt, /Do not read or write the persistent project folder/);

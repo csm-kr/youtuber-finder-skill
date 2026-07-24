@@ -524,7 +524,7 @@ class Component extends DCLogic {
     sel:null, tab:'요약', review:null, criteriaConfirmed:false, criteriaExpanded:false, progressEvidence:{},pipelineAudit:null,lastAddedCount:0,
     liveCliLines:[], runStatus:'idle', runError:null, dynamicCandidates:null, reportPath:null,
     resultSummary:'', checkedAt:null, serverStatus:'checking', codexVersion:null,
-    projects:[],projectsPath:'find-youtube-influencers/projects',projectsStatus:'loading',projectError:null,projectActionBusy:false,autoStopReason:null,exploreMoreCount:5,
+    projects:[],projectsPath:'youtuber-fider/projects',projectsStatus:'loading',projectError:null,projectActionBusy:false,autoStopReason:null,exploreMoreCount:5,
     exampleRunId:null, exampleStatus:'idle', exampleCliLines:[], exampleError:null, exampleNote:null,
     criteriaRunId:null, criteriaStatus:'idle', criteriaCliLines:[], criteriaError:null, autoReviewAfterExample:false,
     w:(typeof window!=='undefined'?window.innerWidth:1280), clockNow:Date.now(), announce:'' };
@@ -568,7 +568,7 @@ class Component extends DCLogic {
       const res=await fetch('/api/projects',{cache:'no-store'});
       const data=await res.json();
       if(!res.ok) throw new Error(data.error||'프로젝트 목록을 읽지 못했습니다.');
-      this.setState({projects:Array.isArray(data.projects)?data.projects:[],projectsPath:data.projectsPath||'find-youtube-influencers/projects',projectsStatus:'ready',projectError:null});
+      this.setState({projects:Array.isArray(data.projects)?data.projects:[],projectsPath:data.projectsPath||'youtuber-fider/projects',projectsStatus:'ready',projectError:null});
     } catch(error) {
       this.setState({projectsStatus:'failed',projectError:error.message});
     }
@@ -1710,7 +1710,7 @@ class Component extends DCLogic {
     const canCancel = S.runStatus==='starting'||S.runStatus==='running';
     const runFailed = S.runStatus==='failed'||S.runStatus==='cancelled'||!!S.runError;
     const resultSource = S.runStatus==='completed'
-      ? '결과 출처: 실제 Codex CLI · find-youtube-influencers 스킬 · '+(S.checkedAt||'확인일 확인 불가')+' 공개 정보 기준'
+      ? '결과 출처: 실제 Codex CLI · youtuber-fider 스킬 · '+(S.checkedAt||'확인일 확인 불가')+' 공개 정보 기준'
       : (counts.PASS>0?'PASS '+counts.PASS+'/'+activeTargetCount+' 중간 결과를 열 수 있습니다. 조사는 목표 PASS까지 계속됩니다.':'Codex CLI의 실제 JSONL 이벤트를 실시간으로 표시합니다. 첫 PASS가 확인되면 중간 결과를 열 수 있습니다.');
     const audit=S.pipelineAudit;
     const hasPipelineAudit=!!audit;
@@ -1760,7 +1760,7 @@ class Component extends DCLogic {
       isCompose:S.screen==='compose', isProgress:S.screen==='progress', isResults:S.screen==='results',
       isMobile, isDesktop,
       serverBadge, serverBadgeBg, serverBadgeFg, serverDot,
-      projectRows,noProjects:projectRows.length===0,newResearch:this.newResearch,projectsPath:S.projectsPath||'find-youtube-influencers/projects',
+      projectRows,noProjects:projectRows.length===0,newResearch:this.newResearch,projectsPath:S.projectsPath||'youtuber-fider/projects',
       hasActiveProject:!!(S.run&&S.run.projectId),activeProjectPath:(S.run&&S.run.projectPath)||'',activePassCount:counts.PASS,activeTargetCount,
       reportAvailable:canOpenReport,reportUrl,
       openReportInBrowser:()=>{ if(canOpenReport) window.open(reportUrl,'_blank','noopener'); },

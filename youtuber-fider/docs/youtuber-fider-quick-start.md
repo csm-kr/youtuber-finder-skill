@@ -19,13 +19,13 @@ Browser Harness가 없으면 첫 실행 때 사용자 계정에 자동으로 설
 ### Windows
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ".agents\skills\find-youtube-influencers\scripts\start_ui.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File ".agents\skills\youtuber-fider\scripts\start_ui.ps1"
 ```
 
 ### macOS
 
 ```bash
-/bin/bash ".agents/skills/find-youtube-influencers/scripts/start_ui.sh"
+/bin/bash ".agents/skills/youtuber-fider/scripts/start_ui.sh"
 ```
 
 준비가 끝나면 브라우저에서 `http://127.0.0.1:43119/`이 열린다. 첫 실행은 Browser Harness 설치 때문에 조금 더 걸릴 수 있다.
@@ -78,7 +78,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".agents\skills\find-youtube
 결과는 다음 위치에 저장된다.
 
 ```text
-.agents/skills/find-youtube-influencers/projects/<project-id>/
+.agents/skills/youtuber-fider/projects/<project-id>/
 ```
 
 ## 종료
@@ -101,6 +101,6 @@ http://127.0.0.1:43119/api/health
 
 ## 더 알아보기
 
-- [전체 구조와 로컬 Node.js 백엔드 아키텍처](./find-youtube-influencers-architecture.md)
-- [조사 진행 순서](./find-youtube-influencers-sequence-diagram.md)
+- [전체 구조와 로컬 Node.js 백엔드 아키텍처](./youtuber-fider-architecture.md)
+- [조사 진행 순서](./youtuber-fider-sequence-diagram.md)
 - [스킬 본문](../SKILL.md)

@@ -4,7 +4,7 @@
 
 상품과 원하는 채널 조건을 자연어로 입력하면 공개 웹에서 후보를 넓게 찾고, 실제 YouTube 채널·영상 페이지에서 구독자, 최근 영상, 조회수, 댓글, 활동성, 상품 적합성, 광고·협찬 경험을 직접 검증합니다. 결과는 `PASS`, `NEAR MATCH`, `FAIL`, `UNVERIFIED`로 분류하고 재사용 가능한 프로젝트와 HTML 보고서로 저장합니다.
 
-![자연어로 조사 조건을 입력하는 유튜브 인플루언서 파인더 대시보드](docs/images/dashboard.png)
+![자연어로 조사 조건을 입력하는 유튜브 인플루언서 파인더 대시보드](youtuber-fider/assets/readme/dashboard.png)
 
 ## 캠페인 후보 발굴을 검증 가능한 워크플로우로
 
@@ -12,7 +12,8 @@
 - **YouTube 직접 검증**: 검색 스니펫에 의존하지 않고 실제 채널과 영상 페이지에서 최신 공개 수치를 확인합니다.
 - **광고 근거 추적**: 제목, YouTube 유료 프로모션 표시, 펼친 설명란, 자막·영상 내 고지를 순서대로 검사하고 영상 URL과 문구를 저장합니다.
 - **엄격한 필수 조건**: 한 항목이라도 기준을 충족하지 못하면 높은 정성 점수로 상쇄하지 않습니다.
-- **실시간 로컬 UI**: 단계별 진행률, 경과 시간, 안정적으로 보정되는 전체 예상 시간, 중간 PASS 결과와 Codex JSONL 로그를 보여줍니다.
+- **실시간 로컬 UI**: 전체 누적 실행시간과 이번 묶음 시간을 분리하고, 고정된 묶음 ETA, 중간 PASS 결과와 Codex JSONL 로그를 보여줍니다.
+- **저부하 병렬 검증**: 서로 격리된 Codex·Browser Harness 워커를 최대 2개만 병렬 실행하고, 서버가 후보 병합·점수·보고서를 단일 순서로 처리합니다.
 - **누적 프로젝트**: 목표 PASS가 부족하면 기존 후보를 제외하고 다음 묶음을 조사하며, 같은 원장과 보고서를 계속 갱신합니다.
 
 ## 이런 식으로 요청합니다
@@ -55,7 +56,7 @@
 | [1404호haru](https://www.youtube.com/channel/UCEYqwbdCzBQiSxZq9MtLyZA/videos) | 26,700 | 9,816 | 36.8% | 제휴·공동구매 3건 | 청소·보관·계절 살림 콘텐츠와 높은 조회 효율 |
 | [우버거 wooburger](https://www.youtube.com/channel/UCzsMwidEcY9UcC0pPddk4_g/videos) | 14,500 | 4,639 | 32.0% | 유료광고 3건 | 육아 브이로그 안에서 제품 사용 장면을 자연스럽게 구성 |
 
-![13개 채널을 PASS, NEAR MATCH, FAIL로 분류한 실제 프로젝트 결과 화면](docs/images/results.png)
+![13개 채널을 PASS, NEAR MATCH, FAIL로 분류한 실제 프로젝트 결과 화면](youtuber-fider/assets/readme/results.png)
 
 > 위 표는 저장된 `projects/2026-07-20-요리·살림·육아-브이로그-2cd68f/scored-candidates.json`에서 확인한 실제 실행 사례입니다. 구독자와 영상 지표는 변할 수 있으며, 예시 채널이 모든 상품 캠페인에 적합하다는 뜻은 아닙니다.
 
@@ -63,12 +64,14 @@
 
 1. 요청 문장을 구조화하고 필수 조건을 사용자에게 확인받습니다.
 2. 상품명뿐 아니라 구매 상황, 사용 맥락, 타깃 일상, 인접 카테고리까지 검색 축을 확장합니다.
-3. 실제 YouTube 채널과 최근 영상 표본을 한 명씩 직접 검증합니다.
-4. 후보가 저장될 때마다 결정론적 스코어러로 전체 원장을 다시 계산합니다.
+3. 최대 2개의 격리 워커가 서로 다른 검색 축에서 실제 YouTube 채널과 최근 영상 표본을 병렬 검증합니다.
+4. 명확한 필수 수치 선탈락은 오래 걸리는 광고 검증을 생략하고, 후보 shard가 저장될 때마다 서버가 누적 원장을 병합·재계산합니다.
 5. 목표 PASS까지 중복 채널을 제외한 다음 조사 묶음을 자동 실행합니다.
 6. 후보 상세, 근거 링크, 판정 사유가 포함된 HTML 보고서를 만들고 브라우저에서 검수합니다.
 
 ## 빠른 시작
+
+저장소 루트에는 이 `README.md`와 Git 메타파일만 두고, 설치 가능한 스킬 전체는 `youtuber-fider/` 폴더 하나에 모았습니다.
 
 ### 요구사항
 
@@ -80,25 +83,25 @@
 ### Windows
 
 ```powershell
-$checkout = Join-Path $env:TEMP ("sm-search-youtube-skills-{0}" -f [Guid]::NewGuid().ToString('N'))
-git clone https://github.com/csm-kr/sm-search-youtube-skills.git $checkout
+$checkout = Join-Path $env:TEMP ("youtuber-finder-skill-{0}" -f [Guid]::NewGuid().ToString('N'))
+git clone https://github.com/csm-kr/youtuber-finder-skill.git $checkout
 $skillsRoot = Join-Path $env:USERPROFILE '.codex\skills'
 New-Item -ItemType Directory -Force -Path $skillsRoot | Out-Null
-$skillRoot = Join-Path $skillsRoot 'find-youtube-influencers'
+$skillRoot = Join-Path $skillsRoot 'youtuber-fider'
 New-Item -ItemType Directory -Force -Path $skillRoot | Out-Null
-Copy-Item -Path (Join-Path $checkout 'find-youtube-influencers\*') -Destination $skillRoot -Recurse -Force
+Copy-Item -Path (Join-Path $checkout 'youtuber-fider\*') -Destination $skillRoot -Recurse -Force
 powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillRoot 'scripts\start_ui.ps1')
 ```
 
 ### macOS
 
 ```bash
-checkout="$(mktemp -d "${TMPDIR:-/tmp}/sm-search-youtube-skills.XXXXXX")"
-git clone https://github.com/csm-kr/sm-search-youtube-skills.git "$checkout"
+checkout="$(mktemp -d "${TMPDIR:-/tmp}/youtuber-finder-skill.XXXXXX")"
+git clone https://github.com/csm-kr/youtuber-finder-skill.git "$checkout"
 skills_root="${CODEX_HOME:-$HOME/.codex}/skills"
-mkdir -p "$skills_root/find-youtube-influencers"
-cp -R "$checkout/find-youtube-influencers/." "$skills_root/find-youtube-influencers/"
-/bin/bash "$skills_root/find-youtube-influencers/scripts/start_ui.sh"
+mkdir -p "$skills_root/youtuber-fider"
+cp -R "$checkout/youtuber-fider/." "$skills_root/youtuber-fider/"
+/bin/bash "$skills_root/youtuber-fider/scripts/start_ui.sh"
 ```
 
 첫 실행에서 Browser Harness가 없으면 공식 설치 흐름으로 자동 준비합니다. 조사마다 전용 로컬 headless Chrome과 격리된 Browser Harness 데몬을 시작하고 완료·취소 시 함께 종료합니다. 사용자의 일반 Chrome, 쿠키, 열린 탭과 분리되어 포커스를 가져가지 않습니다.
@@ -106,12 +109,12 @@ cp -R "$checkout/find-youtube-influencers/." "$skills_root/find-youtube-influenc
 Codex에서는 이렇게 요청할 수 있습니다.
 
 ```text
-$find-youtube-influencers UI를 열어줘.
+$youtuber-fider UI를 열어줘.
 ```
 
 ## 프로젝트 산출물
 
-각 프로젝트는 `find-youtube-influencers/projects/<프로젝트 ID>/`에 저장됩니다.
+각 프로젝트는 `youtuber-fider/projects/<프로젝트 ID>/`에 저장됩니다.
 
 1. `project.json` — 조건, 목표 PASS, 실행 이력
 2. `candidates.json` — 직접 검증한 원시 후보 원장
@@ -123,7 +126,7 @@ $find-youtube-influencers UI를 열어줘.
 
 ## 더 알아보기
 
-- [스킬 실행 지침](find-youtube-influencers/SKILL.md)
-- [빠른 사용법](find-youtube-influencers/docs/find-youtube-influencers-quick-start.md)
-- [아키텍처](find-youtube-influencers/docs/find-youtube-influencers-architecture.md)
-- [진행 순서](find-youtube-influencers/docs/find-youtube-influencers-sequence-diagram.md)
+- [스킬 실행 지침](youtuber-fider/SKILL.md)
+- [빠른 사용법](youtuber-fider/docs/youtuber-fider-quick-start.md)
+- [아키텍처](youtuber-fider/docs/youtuber-fider-architecture.md)
+- [진행 순서](youtuber-fider/docs/youtuber-fider-sequence-diagram.md)

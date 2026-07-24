@@ -1,5 +1,5 @@
 ---
-name: find-youtube-influencers
+name: youtuber-fider
 description: 공개 웹 검색과 공식 Browser 또는 로컬 Browser Harness를 이용해 상품 광고·협찬에 적합한 유튜버를 찾고, 실제 유튜브 채널·영상 페이지의 구독자·최근 영상·댓글·조회수·활동성·제품 소개와 제목·YouTube 유료 프로모션 표시·펼친 설명란·자막·영상 내 광고 경험을 검증하여 PASS·근접·탈락·검증 불가로 분류하고 HTML 보고서로 정리한다. Windows와 macOS 번들 로컬 UI에서 Browser Harness 최초 설치, Codex CLI 조건 확인, 실시간 JSONL 조사, 후보 상세 슬라이드, 1~5명 선택형 추가 탐색도 실행한다. 유튜버 찾기, 유튜브 인플루언서 조사, 협찬·광고 크리에이터 발굴, 조건별 채널 선별, 조사 UI 열기·실행, 화면에서 유튜버 찾기 요청에 사용한다.
 ---
 

@@ -1,8 +1,8 @@
 # 유튜버 찾기 스킬 아키텍처
 
-이 문서는 `find-youtube-influencers` 스킬의 전체 구조와 번들 로컬 UI의 실행 방식을 설명한다. 특히 로컬 Node.js 서버, Codex CLI, Browser Harness, Python 판정 스크립트, 프로젝트 파일이 어떤 책임을 나누는지에 초점을 둔다.
+이 문서는 `youtuber-fider` 스킬의 전체 구조와 번들 로컬 UI의 실행 방식을 설명한다. 특히 로컬 Node.js 서버, Codex CLI, Browser Harness, Python 판정 스크립트, 프로젝트 파일이 어떤 책임을 나누는지에 초점을 둔다.
 
-처음 실행하는 방법은 [유튜버 찾기 빠른 사용법](./find-youtube-influencers-quick-start.md), 조사 단계의 시간 순서는 [유튜버 찾기 스킬 진행 순서](./find-youtube-influencers-sequence-diagram.md)에서 볼 수 있다.
+처음 실행하는 방법은 [유튜버 찾기 빠른 사용법](./youtuber-fider-quick-start.md), 조사 단계의 시간 순서는 [유튜버 찾기 스킬 진행 순서](./youtuber-fider-sequence-diagram.md)에서 볼 수 있다.
 
 ## 한눈에 보는 구조
 
@@ -37,7 +37,7 @@ flowchart LR
 
 | 컴포넌트 | 구현 | 책임 |
 |---|---|---|
-| 스킬 지침 | `.agents/skills/find-youtube-influencers/SKILL.md` | 조건 해석, 후보 발견, YouTube 직접 검증, 광고 경험 검증, 판정·보고 원칙 정의 |
+| 스킬 지침 | `.agents/skills/youtuber-fider/SKILL.md` | 조건 해석, 후보 발견, YouTube 직접 검증, 광고 경험 검증, 판정·보고 원칙 정의 |
 | 로컬 프런트엔드 | `assets/ui/Influencer Finder.dc.html` | 조건 입력·승인, 실행 로그·단계·중간 결과 표시, 프로젝트 탐색, 추가 조사·취소 요청 |
 | UI 런타임 | `assets/ui/support.js` | `.dc.html` 템플릿을 React 컴포넌트로 부팅하는 생성 코드 |
 | 로컬 백엔드 | `assets/ui/server.js` | 정적 파일·REST·SSE 제공, 최대 2개 검증 워커 실행, shard 단일 병합, 점수·보고서 직렬 실행, 프로젝트·실행 상태 관리 |
@@ -341,8 +341,8 @@ Windows와 macOS 런처는 Browser Harness가 없을 때만 최신 CLI를 설치
 
 ## 관련 문서와 구현
 
-- [유튜버 찾기 빠른 사용법](./find-youtube-influencers-quick-start.md)
-- [유튜버 찾기 스킬 진행 순서](./find-youtube-influencers-sequence-diagram.md)
+- [유튜버 찾기 빠른 사용법](./youtuber-fider-quick-start.md)
+- [유튜버 찾기 스킬 진행 순서](./youtuber-fider-sequence-diagram.md)
 - [스킬 본문](../SKILL.md)
 - [조사 기록 및 출력 스키마](../references/output-schema.md)
 - [로컬 Node.js 서버](../assets/ui/server.js)
